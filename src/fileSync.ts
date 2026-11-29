@@ -3,10 +3,13 @@ import type SvgPlugin from "./main";
 import type { SvgView } from "./view/SvgView";
 import { getCompanionPath } from "./export/exporter";
 import { isSvgDrawingFile } from "./data/frontmatter";
+import { rewriteVaultLinks, rewriteDrawingVaultLinks } from "./data/SvgData";
+import { modifyDrawingFile } from "./drawingFile";
 import {
   FRONTMATTER_KEY_PLUGIN,
   LEGACY_FRONTMATTER_KEY_PLUGIN,
   FRONTMATTER_PLUGIN_VALUE,
+  SNAPSHOTS_SECTION_HEADING,
   VIEW_TYPE_SVG,
 } from "./constants";
 
@@ -71,7 +74,9 @@ function closeLeavesForDeletedFile(plugin: SvgPlugin, file: TFile): void {
 /**
  * After a file rename, repoint any shape-library entry whose `linkedFile`
  * referred to the old path, so future imports of that shape stamp a live
- * wikilink instead of a broken one. Returns true if any entry changed.
+ * wikilink instead of a broken one — and rewrite the `data-vault-link`
+ * attributes already baked into each entry's `svgContent` (a composite shape
+ * can carry links to several source files). Returns true if any entry changed.
  *
  * Stored links come from `fileToLinktext(file, "")` (see resolveVaultLink),
  * which is the basename under Obsidian's default "shortest path" but can be a
@@ -85,18 +90,109 @@ function updateShapeLinksOnRename(
   const store = plugin.settings.userShapes;
   let changed = false;
   const newLink = plugin.app.metadataCache.fileToLinktext(file, "");
+  const matches = (base: string) => linktextPointsTo(base, oldPath);
   for (const category of Object.values(store.shapes)) {
     for (const entry of Object.values(category)) {
+      if (entry.svgContent) {
+        const rewritten = rewriteVaultLinks(entry.svgContent, matches, newLink);
+        if (rewritten !== entry.svgContent) {
+          entry.svgContent = rewritten;
+          changed = true;
+        }
+      }
       if (!entry.linkedFile) continue;
       const hashIdx = entry.linkedFile.indexOf("#");
       const base = hashIdx >= 0 ? entry.linkedFile.slice(0, hashIdx) : entry.linkedFile;
       const frame = hashIdx >= 0 ? entry.linkedFile.slice(hashIdx) : ""; // includes '#'
-      if (!linktextPointsTo(base, oldPath)) continue;
+      if (!matches(base)) continue;
       entry.linkedFile = frame ? `${newLink}${frame}` : newLink;
       changed = true;
     }
   }
   return changed;
+}
+
+// ── Drawings that import a renamed file ────────────────────────────────────────
+// Every drawing that imported a shape from the renamed file carries its old
+// linktext in `data-vault-link` attributes inside the (compressed) SVG and its
+// saved versions. Obsidian's link updater only fixes the plain-text
+// "## Linked Files" copy, which reconcileLinkedFiles then regenerates from the
+// stale attributes on the next save. So rewrite the attributes too.
+//
+// Renames are queued and flushed once after a quiet period: a bulk rename (a
+// folder move, a scripted rename of many files) then costs one pass over the
+// drawings instead of one per file, and the pass runs after Obsidian's own
+// link updater has finished writing the same files.
+
+/** Quiet period after the last rename before drawings are rewritten. */
+export const DRAWING_LINK_FLUSH_DELAY_MS = 2000;
+
+interface PendingRename {
+  file: TFile;
+  oldPath: string;
+}
+
+const pendingRenames = new WeakMap<SvgPlugin, PendingRename[]>();
+const flushTimers = new WeakMap<SvgPlugin, number>();
+
+function queueDrawingLinkRewrite(plugin: SvgPlugin, file: TFile, oldPath: string): void {
+  const queue = pendingRenames.get(plugin) ?? [];
+  queue.push({ file, oldPath });
+  pendingRenames.set(plugin, queue);
+  const prev = flushTimers.get(plugin);
+  if (prev !== undefined) window.clearTimeout(prev);
+  flushTimers.set(
+    plugin,
+    window.setTimeout(() => void flushDrawingLinkRewrites(plugin), DRAWING_LINK_FLUSH_DELAY_MS),
+  );
+}
+
+function fileBaseName(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+}
+
+/**
+ * Rewrite queued renames into every tracked drawing. Exported for tests.
+ * Renames apply in order, so a chain (A→B, then B→C) within one batch lands on C.
+ */
+export async function flushDrawingLinkRewrites(plugin: SvgPlugin): Promise<void> {
+  const queue = pendingRenames.get(plugin) ?? [];
+  pendingRenames.delete(plugin);
+  flushTimers.delete(plugin);
+  if (queue.length === 0) return;
+
+  const { app } = plugin;
+  const steps = queue.map(({ file, oldPath }) => ({
+    matches: (base: string) => linktextPointsTo(base, oldPath),
+    newLink: app.metadataCache.fileToLinktext(file, ""),
+  }));
+  const rewrite = (svg: string) =>
+    steps.reduce((acc, s) => rewriteVaultLinks(acc, s.matches, s.newLink), svg);
+
+  // Cheap text prefilter before decompressing: "## Linked Files" mirrors the
+  // live SVG's links, holding either the old name or (if Obsidian's updater
+  // already ran) the new one. Saved versions can hold links the live SVG
+  // dropped, so a drawing with versions is always checked.
+  const needles = queue.flatMap(({ file, oldPath }, i) => [
+    `[[${fileBaseName(oldPath)}`,
+    `[[${oldPath.replace(/\.md$/i, "")}`,
+    `[[${file.basename}`,
+    `[[${steps[i].newLink}`,
+  ]);
+
+  for (const path of Array.from(plugin.svgDrawingPaths)) {
+    const drawing = app.vault.getAbstractFileByPath(path);
+    if (!(drawing instanceof TFile)) continue;
+    const raw = await app.vault.cachedRead(drawing);
+    const candidate =
+      raw.includes(SNAPSHOTS_SECTION_HEADING) || needles.some((n) => raw.includes(n));
+    if (!candidate) continue;
+    try {
+      await modifyDrawingFile(app, drawing, (content) => rewriteDrawingVaultLinks(content, rewrite));
+    } catch (e) {
+      console.error(`[Sketch Editor] failed to update vault links in ${path}`, e);
+    }
+  }
 }
 
 /** True if a stored linktext base referred to the file now at `oldPath`. */
@@ -122,6 +218,10 @@ async function handleRename(
     await plugin.saveSettings();
     plugin.reloadUserDataInAllViews();
   }
+
+  // Not gated on keepInSync: that setting is about companion .svg/.png files,
+  // while a stale data-vault-link is a broken link regardless.
+  queueDrawingLinkRewrite(plugin, file, oldPath);
 
   if (!plugin.settings.keepInSync) return;
 

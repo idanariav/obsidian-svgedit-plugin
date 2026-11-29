@@ -12,6 +12,9 @@ import {
   decodeGradientBg,
   extractSnapshots,
   replaceSnapshots,
+  reconcileLinkedFiles,
+  rewriteVaultLinks,
+  rewriteDrawingVaultLinks,
   type DrawingSnapshot,
 } from "../../src/data/SvgData";
 
@@ -254,5 +257,66 @@ describe("encodeGradientBg/decodeGradientBg", () => {
 
   it("returns null decoding a token that isn't a gradient", () => {
     expect(decodeGradientBg("#ffffff")).toBeNull();
+  });
+});
+
+describe("rewriteVaultLinks", () => {
+  const isOld = (base: string) => base === "Diamond (framework)";
+
+  it("rewrites matching links, keeps #frame suffixes, leaves others alone", () => {
+    const svg =
+      '<svg><path data-vault-link="Diamond (framework)" d="M0"/>' +
+      '<g data-vault-link="Diamond (framework)#big"/>' +
+      '<rect data-vault-link="Coal (motif)"/></svg>';
+    expect(rewriteVaultLinks(svg, isOld, "Diamond (motif)")).toBe(
+      '<svg><path data-vault-link="Diamond (motif)" d="M0"/>' +
+      '<g data-vault-link="Diamond (motif)#big"/>' +
+      '<rect data-vault-link="Coal (motif)"/></svg>',
+    );
+  });
+
+  it("returns the identical string when nothing matches", () => {
+    const svg = '<svg><rect data-vault-link="Other"/></svg>';
+    expect(rewriteVaultLinks(svg, isOld, "X")).toBe(svg);
+  });
+
+  it("matches on the unescaped value and escapes the replacement", () => {
+    const svg = '<svg><rect data-vault-link="A &amp; B"/></svg>';
+    expect(rewriteVaultLinks(svg, (b) => b === "A & B", "C & D")).toBe(
+      '<svg><rect data-vault-link="C &amp; D"/></svg>',
+    );
+  });
+});
+
+describe("rewriteDrawingVaultLinks", () => {
+  const LINKED = '<svg><path data-vault-link="Diamond (framework)"/></svg>';
+  const rewrite = (svg: string) =>
+    rewriteVaultLinks(svg, (b) => b === "Diamond (framework)", "Diamond (motif)");
+
+  function fileWith(svg: string, compress: boolean, snaps: DrawingSnapshot[] = []): string {
+    const base = reconcileLinkedFiles(replaceSvg("---\nplugin: svg-drawing\n---\n", svg, compress), svg);
+    return replaceSnapshots(base, snaps, compress);
+  }
+
+  for (const compress of [false, true]) {
+    it(`rewrites the live SVG and rebuilds Linked Files (${compress ? "compressed" : "raw"})`, () => {
+      const out = rewriteDrawingVaultLinks(fileWith(LINKED, compress), rewrite)!;
+      expect(extractSvg(out)).toContain('data-vault-link="Diamond (motif)"');
+      expect(out).toContain("- [[Diamond (motif)]]");
+      expect(out).not.toContain("Diamond (framework)");
+      expect(out.includes("```compressed-svg")).toBe(compress);
+    });
+  }
+
+  it("rewrites saved versions even when the live SVG has no match", () => {
+    const snap = { id: "a", name: "v1", createdAt: "2026-01-01T00:00:00.000Z", svg: LINKED };
+    const out = rewriteDrawingVaultLinks(fileWith(SVG, true, [snap]), rewrite)!;
+    expect(out).not.toBeNull();
+    expect(extractSnapshots(out)[0].svg).toContain('data-vault-link="Diamond (motif)"');
+    expect(extractSvg(out)).toBe(SVG);
+  });
+
+  it("returns null when nothing changes", () => {
+    expect(rewriteDrawingVaultLinks(fileWith(SVG, true), rewrite)).toBeNull();
   });
 });

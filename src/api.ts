@@ -1,6 +1,7 @@
 import { App, TFile } from "obsidian";
 import type SvgPlugin from "./main";
-import { MAX_DRAWING_SNAPSHOTS, VIEW_TYPE_SVG } from "./constants";
+import { MAX_DRAWING_SNAPSHOTS } from "./constants";
+import { modifyDrawingFile } from "./drawingFile";
 import {
   extractSvg,
   replaceSvg,
@@ -17,7 +18,6 @@ import type { DrawingSnapshot } from "./data/SvgData";
 import { runMigrations } from "./data/migrations";
 import { resolveEffectiveSettings } from "./data/frontmatter";
 import { autoExport } from "./export/exporter";
-import { SvgView } from "./view/SvgView";
 
 /**
  * Headless drawing access for scripts and agents, reached through
@@ -88,20 +88,8 @@ export function createApi(plugin: SvgPlugin): SketchEditorApi {
     return getCanvasBg(stamped) === null && current ? setCanvasBg(stamped, getCanvasBg(current)) : stamped;
   }
 
-  // Flush an open editor first, so its unsaved edits aren't lost; it is
-  // reloaded with the new content afterwards, since an open view doesn't pick
-  // up an external modify and would write its stale canvas back on close.
-  async function modifyDrawing(file: TFile, edit: (content: string) => string): Promise<void> {
-    const open = app.workspace.getLeavesOfType(VIEW_TYPE_SVG)
-      .map((leaf) => leaf.view)
-      .filter((v): v is SvgView => v instanceof SvgView && v.file?.path === file.path);
-    for (const view of open) await view.save();
-    const next = edit(await app.vault.read(file));
-    await app.vault.modify(file, next);
-    for (const view of open) {
-      view.data = next;
-      await view.setViewData(next, false);
-    }
+  function modifyDrawing(file: TFile, edit: (content: string) => string): Promise<void> {
+    return modifyDrawingFile(app, file, edit);
   }
 
   return api;

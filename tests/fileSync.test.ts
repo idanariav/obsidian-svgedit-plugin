@@ -12,7 +12,8 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { TFile } from "obsidian";
-import { registerFileSyncHandlers } from "../src/fileSync";
+import { registerFileSyncHandlers, DRAWING_LINK_FLUSH_DELAY_MS } from "../src/fileSync";
+import { replaceSvg, reconcileLinkedFiles, extractSvg } from "../src/data/SvgData";
 
 function makeFakePlugin(keepInSync: boolean, leaves: unknown[]) {
   const vaultHandlers: Record<string, (...args: unknown[]) => unknown> = {};
@@ -96,5 +97,104 @@ describe("fileSync: closing the tab of a deleted drawing", () => {
     vaultHandlers.delete(deletedFile("Drawing.md"));
 
     expect(other.detach).not.toHaveBeenCalled();
+  });
+});
+
+// ── Rename: rewriting data-vault-link in shapes and drawings ───────────────────
+// Obsidian's link updater only fixes the plain-text "## Linked Files" section,
+// which the plugin regenerates from the SVG's data-vault-link attributes on the
+// next save. The rename handler must rewrite those attributes itself.
+
+function tfile(path: string): TFile {
+  const basename = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
+  return Object.assign(new TFile(), { path, basename });
+}
+
+function makeRenamePlugin(files: Record<string, string>) {
+  const vaultHandlers: Record<string, (...args: unknown[]) => unknown> = {};
+  const fileObjs = new Map(Object.keys(files).map((p) => [p, tfile(p)]));
+  const plugin = {
+    settings: {
+      keepInSync: false,
+      userShapes: {
+        categories: ["object"],
+        shapes: {
+          object: {
+            Diamond: { svgContent: "<g/>", bbox: { x: 0, y: 0, width: 1, height: 1 }, linkedFile: "Diamond (framework)" },
+            Ring: {
+              svgContent: '<g><path data-vault-link="Diamond (framework)#small"/><path data-vault-link="Gold (framework)"/></g>',
+              bbox: { x: 0, y: 0, width: 1, height: 1 },
+            },
+          },
+        },
+      },
+    },
+    svgDrawingPaths: new Set<string>(Object.keys(files)),
+    registerEvent: vi.fn(),
+    saveSettings: vi.fn(async () => {}),
+    reloadUserDataInAllViews: vi.fn(),
+    app: {
+      metadataCache: {
+        on: vi.fn(() => ({})),
+        getFileCache: vi.fn(() => undefined),
+        fileToLinktext: vi.fn((f: TFile) => f.basename),
+      },
+      vault: {
+        on: vi.fn((event: string, cb: (...args: unknown[]) => unknown) => {
+          vaultHandlers[event] = cb;
+          return {};
+        }),
+        getAbstractFileByPath: vi.fn((p: string) => fileObjs.get(p) ?? null),
+        cachedRead: vi.fn(async (f: TFile) => files[f.path]),
+        read: vi.fn(async (f: TFile) => files[f.path]),
+        modify: vi.fn(async (f: TFile, data: string) => { files[f.path] = data; }),
+      },
+      workspace: { getLeavesOfType: vi.fn(() => []) },
+    },
+  };
+  return { plugin, vaultHandlers, files };
+}
+
+function drawingWith(svg: string): string {
+  return reconcileLinkedFiles(replaceSvg("---\nsketch-editor-plugin: parsed\n---\n", svg, true), svg);
+}
+
+describe("fileSync: rename rewrites embedded vault links", () => {
+  it("updates shape linkedFile and links baked into shape svgContent", async () => {
+    const { plugin, vaultHandlers } = makeRenamePlugin({});
+    registerFileSyncHandlers(plugin as never);
+    vaultHandlers["rename"](tfile("Content/Motifs/Diamond (motif).md"), "Content/Frameworks/Diamond (framework).md");
+    await vi.waitFor(() => expect(plugin.saveSettings).toHaveBeenCalled());
+    const { Diamond, Ring } = plugin.settings.userShapes.shapes.object;
+    expect(Diamond.linkedFile).toBe("Diamond (motif)");
+    expect(Ring.svgContent).toBe('<g><path data-vault-link="Diamond (motif)#small"/><path data-vault-link="Gold (framework)"/></g>');
+  });
+
+  it("rewrites drawings after the quiet period, batching several renames into one pass", async () => {
+    vi.useFakeTimers();
+    try {
+      const sketch = "Content/Sketches/s.md";
+      const untouched = "Content/Sketches/t.md";
+      const { plugin, vaultHandlers, files } = makeRenamePlugin({
+        [sketch]: drawingWith('<svg><path data-vault-link="Diamond (framework)"/><path data-vault-link="Coal (framework)"/></svg>'),
+        [untouched]: drawingWith('<svg><path data-vault-link="Rock (framework)"/></svg>'),
+      });
+      registerFileSyncHandlers(plugin as never);
+      vaultHandlers["rename"](tfile("Content/Motifs/Diamond (motif).md"), "Content/Frameworks/Diamond (framework).md");
+      vaultHandlers["rename"](tfile("Content/Motifs/Coal (motif).md"), "Content/Frameworks/Coal (framework).md");
+
+      await vi.advanceTimersByTimeAsync(DRAWING_LINK_FLUSH_DELAY_MS - 1);
+      expect(plugin.app.vault.modify).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitFor(() => expect(plugin.app.vault.modify).toHaveBeenCalledTimes(1));
+
+      expect(extractSvg(files[sketch])).toBe('<svg><path data-vault-link="Diamond (motif)"/><path data-vault-link="Coal (motif)"/></svg>');
+      expect(files[sketch]).toContain("- [[Diamond (motif)]]\n- [[Coal (motif)]]");
+      expect(files[sketch]).not.toContain("(framework)");
+      // The prefilter skips a drawing that links neither old nor new name.
+      expect(plugin.app.vault.read).not.toHaveBeenCalledWith(expect.objectContaining({ path: untouched }));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

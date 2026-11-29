@@ -511,6 +511,82 @@ export function genSnapshotId(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
 
+// ── Vault-link rewriting (file renames) ────────────────────────────────────────
+// Imported shapes carry their provenance as `data-vault-link="<linktext>"`
+// attributes inside the (usually compressed) SVG, and "## Linked Files" is
+// rebuilt from those attributes on every save. Obsidian's rename link-updater
+// only rewrites the plain-text Linked Files section, so without this the next
+// save regenerates the old, now-broken link. See fileSync.ts.
+
+const VAULT_LINK_VALUE_REGEX = new RegExp(`(${VAULT_LINK_ATTR}=)(["'])(.*?)\\2`, "g");
+
+function unescapeXmlAttr(s: string): string {
+  return s
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+function escapeXmlAttr(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+}
+
+/**
+ * Point every `data-vault-link` whose link base (the text before any `#frame`
+ * suffix) satisfies `matches` at `newLink`, keeping the suffix. A string-level
+ * rewrite of just those attribute values, so the rest of the SVG stays
+ * byte-identical. Returns the input unchanged when nothing matched.
+ */
+export function rewriteVaultLinks(
+  svg: string,
+  matches: (base: string) => boolean,
+  newLink: string,
+): string {
+  return svg.replace(VAULT_LINK_VALUE_REGEX, (whole, pre: string, quote: string, raw: string) => {
+    const value = unescapeXmlAttr(raw).trim();
+    const hashIdx = value.indexOf("#");
+    const base = hashIdx >= 0 ? value.slice(0, hashIdx) : value;
+    if (!matches(base)) return whole;
+    const next = newLink + (hashIdx >= 0 ? value.slice(hashIdx) : "");
+    return `${pre}${quote}${escapeXmlAttr(next)}${quote}`;
+  });
+}
+
+/**
+ * Apply `rewrite` to a drawing file's live SVG and every saved version, then
+ * rebuild "## Linked Files" from the result. Keeps the file's existing
+ * raw/compressed format. Returns null when nothing changed (so callers can skip
+ * the write).
+ */
+export function rewriteDrawingVaultLinks(
+  content: string,
+  rewrite: (svg: string) => string,
+): string | null {
+  const normalized = normalizeEol(content);
+  const svg = extractSvg(normalized);
+  if (svg === null) return null;
+  const snapshots = extractSnapshots(normalized);
+
+  const nextSvg = rewrite(svg);
+  let snapshotsChanged = false;
+  const nextSnapshots = snapshots.map((s) => {
+    const next = rewrite(s.svg);
+    if (next === s.svg) return s;
+    snapshotsChanged = true;
+    return { ...s, svg: next };
+  });
+  if (nextSvg === svg && !snapshotsChanged) return null;
+
+  const compress = COMPRESSED_BLOCK_REGEX.test(normalized);
+  return replaceSnapshots(
+    reconcileLinkedFiles(replaceSvg(normalized, nextSvg, compress), nextSvg),
+    nextSnapshots,
+    compress,
+  );
+}
+
 /** Generate the initial markdown content for a brand-new drawing file. */
 export function createDrawingTemplate(compress: boolean, svg?: string): string {
   const content = svg ?? EMPTY_SVG;
