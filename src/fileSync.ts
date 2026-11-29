@@ -264,6 +264,51 @@ async function handleRename(
       }
     }
   }
+
+  await renameFrameExports(plugin, file, oldPath);
+}
+
+/**
+ * Carry the drawing's per-frame exports (`<name>-<frame>.svg`, recorded in
+ * `frameExportManifest` under the drawing's path) over to the new name: rename
+ * each recorded file through the file manager (so links to it update) and
+ * re-key the manifest. Without this they'd be orphaned under the old name and
+ * the manifest would no longer know to clean them up.
+ */
+async function renameFrameExports(plugin: SvgPlugin, file: TFile, oldPath: string): Promise<void> {
+  const manifest = plugin.settings.frameExportManifest;
+  const recorded = manifest?.[oldPath];
+  if (!recorded?.length) return;
+
+  const stem = (p: string) => normalizePath(getCompanionPath(p, "svg", plugin.settings)).replace(/\.svg$/, "");
+  const oldStem = stem(oldPath);
+  const newStem = stem(file.path);
+  const next: string[] = [];
+  for (const path of recorded) {
+    if (!path.startsWith(oldStem)) {
+      next.push(path);
+      continue;
+    }
+    const target = newStem + path.slice(oldStem.length);
+    const existing = plugin.app.vault.getAbstractFileByPath(path);
+    // Same race as the companions above: a save may already have exported under
+    // the new name, which then wins.
+    if (existing instanceof TFile && !(plugin.app.vault.getAbstractFileByPath(target) instanceof TFile)) {
+      try {
+        await plugin.app.fileManager.renameFile(existing, target);
+      } catch (e) {
+        console.error("[Sketch Editor] failed to rename frame export:", path, e);
+        next.push(path);
+        continue;
+      }
+    } else if (existing instanceof TFile) {
+      await plugin.app.vault.delete(existing);
+    }
+    next.push(target);
+  }
+  delete manifest[oldPath];
+  manifest[file.path] = [...new Set([...(manifest[file.path] ?? []), ...next])];
+  await plugin.saveSettings();
 }
 
 async function handleDelete(plugin: SvgPlugin, file: TFile): Promise<void> {

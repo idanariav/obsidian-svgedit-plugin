@@ -198,3 +198,67 @@ describe("fileSync: rename rewrites embedded vault links", () => {
     }
   });
 });
+
+describe("fileSync: rename carries per-frame exports along", () => {
+  it("renames recorded frame exports and re-keys the manifest", async () => {
+    const oldPath = "Content/Frameworks/Boat (framework).md";
+    const newPath = "Content/Motifs/Boat (motif).md";
+    const oldFrames = [
+      "Scaffolding/Visuals/frameworks/Boat (framework)-boat_big.svg",
+      "Scaffolding/Visuals/frameworks/Boat (framework)-boat_small.svg",
+    ];
+    const existing = new Map(oldFrames.map((p) => [p, tfile(p)]));
+    const renamed: [string, string][] = [];
+    const vaultHandlers: Record<string, (...args: unknown[]) => unknown> = {};
+    const plugin = {
+      settings: {
+        keepInSync: true,
+        userShapes: { categories: [], shapes: {} },
+        exportFolderMappings: [
+          { sourceFolder: "Content/Frameworks", exportFolder: "Scaffolding/Visuals/frameworks" },
+          { sourceFolder: "Content/Motifs", exportFolder: "Scaffolding/Visuals/motifs" },
+        ],
+        frameExportManifest: { [oldPath]: [...oldFrames] } as Record<string, string[]>,
+      },
+      svgDrawingPaths: new Set<string>([oldPath]),
+      registerEvent: vi.fn(),
+      saveSettings: vi.fn(async () => {}),
+      reloadUserDataInAllViews: vi.fn(),
+      app: {
+        metadataCache: {
+          on: vi.fn(() => ({})),
+          getFileCache: vi.fn(() => ({ frontmatter: { "sketch-editor-plugin": "parsed" } })),
+          fileToLinktext: vi.fn((f: TFile) => f.basename),
+        },
+        vault: {
+          on: vi.fn((event: string, cb: (...args: unknown[]) => unknown) => {
+            vaultHandlers[event] = cb;
+            return {};
+          }),
+          getAbstractFileByPath: vi.fn((p: string) => existing.get(p) ?? null),
+          delete: vi.fn(async () => {}),
+        },
+        fileManager: {
+          renameFile: vi.fn(async (f: TFile, to: string) => {
+            renamed.push([f.path, to]);
+            existing.delete(f.path);
+          }),
+        },
+        workspace: { getLeavesOfType: vi.fn(() => []) },
+      },
+    };
+    registerFileSyncHandlers(plugin as never);
+    vaultHandlers["rename"](tfile(newPath), oldPath);
+    await vi.waitFor(() => expect(plugin.settings.frameExportManifest[newPath]).toBeDefined());
+    expect(renamed).toEqual([
+      [oldFrames[0], "Scaffolding/Visuals/motifs/Boat (motif)-boat_big.svg"],
+      [oldFrames[1], "Scaffolding/Visuals/motifs/Boat (motif)-boat_small.svg"],
+    ]);
+    expect(plugin.settings.frameExportManifest).toEqual({
+      [newPath]: [
+        "Scaffolding/Visuals/motifs/Boat (motif)-boat_big.svg",
+        "Scaffolding/Visuals/motifs/Boat (motif)-boat_small.svg",
+      ],
+    });
+  });
+});
