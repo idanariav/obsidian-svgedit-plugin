@@ -170,6 +170,26 @@ export class SvgSettingsTab extends PluginSettingTab {
           });
       });
 
+    new Setting(containerEl)
+      .setName("Layout folders")
+      .setDesc(
+        "Drawings in these folders (one per line, subfolders included) are the "
+        + "canvas layouts offered in the editor's Canvas settings, grouped by folder. "
+        + "Renaming, editing or deleting one updates the list. \"Save current\" "
+        + "creates a new drawing in the first folder.",
+      )
+      .addTextArea((t) => {
+        t.inputEl.rows = 3;
+        t
+          .setPlaceholder("Sketch Editor Layouts")
+          .setValue(this.plugin.settings.layoutFolders.join("\n"))
+          .onChange(async (v) => {
+            this.plugin.settings.layoutFolders = v.split("\n").map((f) => f.trim()).filter(Boolean);
+            await this.plugin.saveSettings();
+            await this.plugin.layoutLibrary.rebuild();
+          });
+      });
+
     // ── Auto-export ──────────────────────────────────────────────────────────
     new Setting(containerEl).setHeading().setName("Auto-export");
 

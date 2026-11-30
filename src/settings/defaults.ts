@@ -60,9 +60,9 @@ export interface CanvasPreset {
   h: number;
 }
 
-/** One saved canvas "layout" (template). Mirrors the svgedit fork's
- *  canvasLayouts schema; persisted here so layouts sync via data.json instead of
- *  the editor's per-device localStorage. `svg` holds the full captured canvas. */
+/** One canvas "layout" as older versions stored it in data.json. Layouts are
+ *  now drawing files in `layoutFolders`; entries still found here are moved
+ *  into the first layout folder on load (see main.ts). */
 export interface CanvasLayout {
   name: string;
   w: number;
@@ -181,11 +181,12 @@ export interface SvgPluginSettings {
    *  sync across vaults instead of the editor's per-device localStorage. Empty =
    *  the editor's built-in default presets. */
   canvasPresets: CanvasPreset[];
-  /** Saved canvas layouts (templates) shown in the editor's Canvas settings
-   *  popover. Backs the svgedit userDataAdapter so layouts live in data.json and
-   *  sync across vaults instead of the editor's per-device localStorage. Each
-   *  entry stores the full captured canvas SVG, so this can be sizable. */
+  /** Legacy data.json layouts, migrated into `layoutFolders[0]` on load and then emptied. */
   canvasLayouts: CanvasLayout[];
+  /** Vault folders whose drawings are offered as canvas layouts in the editor's
+   *  Canvas settings popover (searched recursively, one picker group per
+   *  folder). "Save current" creates a drawing in the first one. */
+  layoutFolders: string[];
   /** Vault folder where downloaded custom fonts are stored as .woff2 files.
    *  Backs the svgedit userDataAdapter's font methods; as normal vault files
    *  they sync across devices independently of plugin-settings sync. */
@@ -247,6 +248,7 @@ export const DEFAULT_SETTINGS: SvgPluginSettings = {
   brushSlots: {},
   canvasPresets: [],
   canvasLayouts: [],
+  layoutFolders: ["Sketch Editor Layouts"],
   fontsFolder: "svgedit-fonts",
   newDrawingSuffix: " (drawing)",
   newDrawingLinkField: "",

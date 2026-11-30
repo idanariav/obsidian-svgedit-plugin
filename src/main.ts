@@ -2,7 +2,7 @@
 // svgedit bundle (pulled in via SvgView) runs its top-level element definitions,
 // so re-enabling the plugin doesn't throw "already used with this registry".
 import "./compat/customElementsGuard";
-import { Plugin, TFile, WorkspaceLeaf } from "obsidian";
+import { Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { SvgView } from "./view/SvgView";
 import { SvgSettingsTab } from "./settings/SettingsTab";
 import { DEFAULT_SETTINGS, SvgPluginSettings } from "./settings/defaults";
@@ -32,6 +32,7 @@ import { isSvgDrawingFile, resolveEffectiveSettings } from "./data/frontmatter";
 import { VIEW_TYPE_SVG } from "./constants";
 import { DebugLog } from "./debug/debugLog";
 import { createApi, type SketchEditorApi } from "./api";
+import { LayoutLibrary } from "./layouts/layoutLibrary";
 
 const RIBBON_ICON = "pencil";
 
@@ -52,12 +53,15 @@ export default class SvgPlugin extends Plugin {
   svgDrawingPaths = new Set<string>();
   /** Headless drawing read/write/export for scripts (see api.ts). */
   api!: SketchEditorApi;
+  /** The editor's canvas layouts: drawings in the layout folders, kept in sync with the vault. */
+  layoutLibrary!: LayoutLibrary;
 
   private uninstallPatch: (() => void) | null = null;
 
   async onload(): Promise<void> {
     await this.loadSettings();
     this.api = createApi(this);
+    this.layoutLibrary = new LayoutLibrary(this);
 
     this.debugLog = new DebugLog(
       this.app,
@@ -114,12 +118,14 @@ export default class SvgPlugin extends Plugin {
     // Register rename/delete sync handlers immediately so the metadataCache
     // "changed" listener starts tracking drawings as soon as they are indexed.
     registerFileSyncHandlers(this);
+    this.layoutLibrary.registerEvents();
 
     // Seed the SVG drawing paths set from all existing vault files. This must
     // wait for onLayoutReady: during onload the metadataCache is not yet
     // populated, so isSvgDrawingFile() (which reads getFileCache) would return
     // false for every file and leave the set empty — breaking rename/delete sync.
     this.app.workspace.onLayoutReady(() => {
+      void this.layoutLibrary.rebuild().then(() => this.migrateLegacyLayouts());
       this.app.vault.getMarkdownFiles().forEach((f) => {
         if (isSvgDrawingFile(this.app, f)) this.svgDrawingPaths.add(f.path);
       });
@@ -251,6 +257,28 @@ export default class SvgPlugin extends Plugin {
         }));
       },
     };
+  }
+
+  /**
+   * One-time move of layouts saved in data.json by older versions into drawing
+   * files in the first layout folder, so every layout is a vault file. Each
+   * entry leaves data.json only once its file is written.
+   */
+  private async migrateLegacyLayouts(): Promise<void> {
+    const legacy = this.settings.canvasLayouts;
+    if (!legacy.length || !this.settings.layoutFolders.some((f) => f.trim())) return;
+    const moved: string[] = [];
+    for (const layout of [...legacy]) {
+      try {
+        const file = await this.layoutLibrary.save(layout);
+        moved.push(file.path);
+        this.settings.canvasLayouts = this.settings.canvasLayouts.filter((l) => l !== layout);
+        await this.saveSettings();
+      } catch (e: unknown) {
+        console.error("Sketch Editor: could not move canvas layout", layout.name, e);
+      }
+    }
+    if (moved.length) new Notice(`Sketch Editor: moved ${moved.length} saved canvas layout(s) to drawings: ${moved.join(", ")}`);
   }
 
   async loadSettings(): Promise<void> {

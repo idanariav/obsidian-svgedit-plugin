@@ -5,6 +5,7 @@ import {
   TFile,
   Scope,
   setIcon,
+  Notice,
 } from "obsidian";
 import SvgEditor from "svgedit-editor";
 import type { EditorHostApi } from "../../svgedit-dist/hostApi";
@@ -23,10 +24,10 @@ import type {
   UserShapeStore,
   ClassLibraryEntry,
   CanvasPreset,
-  CanvasLayout,
   UiMode,
 } from "../settings/defaults";
 import { listFonts, saveFont } from "../data/fontVault";
+import type { CapturedLayout } from "../layouts/layoutLibrary";
 import type { EditorCommands } from "../editorCommands/items";
 
 /** svgedit's host API (vendored from the fork's release as svgedit-dist/hostApi.d.ts,
@@ -268,11 +269,14 @@ export class SvgView extends TextFileView {
           this.plugin.settings.canvasPresets = presets;
           void this.plugin.saveSettings();
         },
-        getCanvasLayouts: () => this.plugin.settings.canvasLayouts,
-        setCanvasLayouts: (layouts: CanvasLayout[]) => {
-          this.plugin.settings.canvasLayouts = layouts;
-          void this.plugin.saveSettings();
-        },
+        // Layouts are drawings in the layout folders (layoutLibrary.ts), so
+        // they follow renames, edits and deletes; "Save current" creates one.
+        getCanvasLayouts: () => this.plugin.layoutLibrary.list(),
+        saveCanvasLayout: (layout: CapturedLayout) =>
+          this.plugin.layoutLibrary.save(layout).then(
+            (file) => { new Notice(`Saved layout as ${file.path}`); },
+            (e: unknown) => { new Notice(`Could not save layout: ${(e as Error).message}`); },
+          ),
         // Fonts live as .woff2 files in a synced vault folder (not data.json),
         // so they sync like any vault content. Async because vault I/O is async;
         // svgedit's fontStore already awaits these.
