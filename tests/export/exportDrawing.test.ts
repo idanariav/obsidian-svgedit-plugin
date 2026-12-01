@@ -16,12 +16,14 @@ function setup() {
       adapter: {
         write: async (p: string, d: string) => void files.set(p, d),
         writeBinary: async (p: string, d: ArrayBuffer) => void files.set(p, d),
-        exists: async (p: string) => files.has(p),
+        exists: async (p: string) => files.has(p) || [...files.keys()].some((k) => k.startsWith(p + "/")),
+        list: async (dir: string) => ({ files: [...files.keys()].filter((p) => p.startsWith(dir + "/")), folders: [] }),
+        readBinary: async (p: string) => files.get(p) as ArrayBuffer,
         remove: async (p: string) => void files.delete(p),
       },
     },
   } as never;
-  const settings = { exportFolderMappings: [], pngScale: 1, frameExportManifest: {} } as never;
+  const settings = { exportFolderMappings: [], pngScale: 1, frameExportManifest: {}, fontsFolder: "fonts" } as never;
   const file = { path: "d/board.md" } as never;
   const effective = (exportFrame: string | string[]) =>
     ({ exportFrame, transparentBackground: false }) as never;
@@ -68,5 +70,18 @@ describe("exportDrawing — per-frame files", () => {
     files.set("d/board-notes.svg", "user file");
     await exportDrawing(app, file, svg("A"), settings, effective("all-frames"), { svg: true, png: false });
     expect(files.has("d/board-notes.svg")).toBe(true);
+  });
+});
+
+describe("exportDrawing — fonts", () => {
+  it("embeds the vault fonts the drawing's text uses, so exports outside the editor keep them", async () => {
+    const { files, app, settings, file, effective } = setup();
+    files.set("fonts/Architects Daughter.woff2", new Uint8Array([1, 2, 3]).buffer);
+    files.set("fonts/Unused.woff2", new Uint8Array([4]).buffer);
+    const s = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text font-family="Architects Daughter">hi</text></svg>';
+    await exportDrawing(app, file, s, settings, effective(""), { svg: true, png: false });
+    const out = files.get("d/board.svg") as string;
+    expect(out).toContain('@font-face{font-family:"Architects Daughter";src:url(data:font/woff2;base64,AQID)');
+    expect(out).not.toContain("Unused");
   });
 });

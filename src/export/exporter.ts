@@ -3,6 +3,8 @@ import { svgToPngArrayBuffer } from "./raster";
 import { prepareSvgForExport, listFrames, resolveExportJobs } from "./frames";
 import { decodeGradientBg, bakeGradientIntoSvg } from "../data/SvgData";
 import { bakeExternalEmbedsForExport } from "../data/lockedEmbeds";
+import { listFonts } from "../data/fontVault";
+import { embedFonts } from "./fonts";
 import type { SvgPluginSettings, EffectiveDrawingSettings } from "../settings/defaults";
 
 /**
@@ -50,6 +52,17 @@ export function frameFileSuffix(frameName: string): string {
   return slug ? `-${slug}` : "";
 }
 
+/**
+ * Make the SVG self-contained: inline external embeds and the vault fonts its
+ * text uses. Without the fonts, every export path that doesn't go through the
+ * live editor (headless API, auto-export of a closed file) renders text in a
+ * default serif.
+ */
+async function bakeForExport(app: App, svgString: string, sourcePath: string, settings: SvgPluginSettings): Promise<string> {
+  const baked = await bakeExternalEmbedsForExport(app, svgString, sourcePath);
+  return embedFonts(baked, await listFonts(app.vault, settings.fontsFolder));
+}
+
 export async function exportSvg(
   app: App,
   sourceFile: TFile,
@@ -59,7 +72,7 @@ export async function exportSvg(
   pathSuffix = "",
 ): Promise<void> {
   const path = getCompanionPath(sourceFile.path, "svg", settings, pathSuffix);
-  const baked = await bakeExternalEmbedsForExport(app, svgString, sourceFile.path);
+  const baked = await bakeForExport(app, svgString, sourceFile.path, settings);
   await app.vault.adapter.write(path, prepareSvgForExport(baked, frameName));
 }
 
@@ -75,7 +88,7 @@ export async function exportPng(
   bgColor = "#ffffff",
 ): Promise<void> {
   const path = getCompanionPath(sourceFile.path, "png", settings, pathSuffix);
-  const baked = await bakeExternalEmbedsForExport(app, svgString, sourceFile.path);
+  const baked = await bakeForExport(app, svgString, sourceFile.path, settings);
   let svg = prepareSvgForExport(baked, frameName);
   let solidBg = bgColor;
   // A gradient background can't be a ctx.fillStyle, so bake it into the SVG as

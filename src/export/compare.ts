@@ -15,13 +15,11 @@ import {
   setDrawingVersion,
 } from "../data/SvgData";
 import { runMigrations } from "../data/migrations";
+import { embedFonts, type EmbeddableFont } from "./fonts";
 
 const SVGNS = "http://www.w3.org/2000/svg";
 
-export interface CompareFont {
-  family: string;
-  woff2Base64: string;
-}
+export type CompareFont = EmbeddableFont;
 
 export interface CompareImage {
   svg: string;
@@ -39,6 +37,9 @@ export function prepareSvgForCompare(
   const gradientXml = bg ? decodeGradientBg(bg) : null;
   if (gradientXml) svg = bakeGradientIntoSvg(svg, gradientXml);
 
+  // Embed only the vault fonts the drawing actually names.
+  svg = embedFonts(svg, opts.fonts);
+
   const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
   const root = doc.documentElement;
   const width = parseFloat(root.getAttribute("width") || "800");
@@ -53,16 +54,6 @@ export function prepareSvgForCompare(
     }
     const firstDrawable = Array.from(root.children).find((c) => ["title", "defs", "style"].indexOf(c.localName) < 0);
     root.insertBefore(rect, firstDrawable ?? null);
-  }
-
-  // Embed only the vault fonts the drawing actually names.
-  const used = opts.fonts.filter((f) => svg.includes(f.family));
-  if (used.length) {
-    const style = doc.createElementNS(SVGNS, "style");
-    style.textContent = used
-      .map((f) => `@font-face{font-family:"${f.family}";src:url(data:font/woff2;base64,${f.woff2Base64}) format("woff2")}`)
-      .join("");
-    root.insertBefore(style, root.firstChild);
   }
 
   return { svg: new XMLSerializer().serializeToString(root), width, height };
