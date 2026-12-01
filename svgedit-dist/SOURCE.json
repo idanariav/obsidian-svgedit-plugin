@@ -1,5 +1,7 @@
 {
-  "commit": "fcf34852cbb99740c3157b267ebd20210abcd3ea",
-  "dirty": true,
-  "syncedAt": "2026-11-30T09:07:58.376Z"
+  "commit": null,
+  "dirty": false,
+  "release": "v7.4.1-fork.27",
+  "sha256": "ebae131b6eea97f172fdfe6772b4b29c847087408529481779b27e7e4d16b3ab",
+  "syncedAt": "2026-12-01T14:05:12.804Z"
 }
