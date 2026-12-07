@@ -300,6 +300,16 @@ export default class SvgPlugin extends Plugin {
     await this.saveData(this.settings);
   }
 
+  /** Obsidian calls this when data.json changed on disk (Sync from another device, an external edit). Without it the
+   *  plugin keeps the settings it loaded at startup and its next save writes them back over the newer file: another
+   *  device's shape-library entries, a repair of its links. Adopt the file and refresh whatever holds a copy. */
+  async onExternalSettingsChange(): Promise<void> {
+    await this.loadSettings();
+    this.reloadUserDataInAllViews();
+    this.refreshOpenEditorThemes();
+    await this.layoutLibrary.rebuild();
+  }
+
   /** Re-apply the configured editor theme to every open SVG view (used when the
    *  default theme is changed from the settings tab). */
   refreshOpenEditorThemes(): void {

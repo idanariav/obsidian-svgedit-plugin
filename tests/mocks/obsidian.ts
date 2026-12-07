@@ -167,3 +167,33 @@ export class TextFileView {
 }
 
 export class MarkdownView extends TextFileView {}
+
+// Enough for src/main.ts (and the modules it pulls in) to load, so a test can drive SvgPlugin's methods on an
+// instance it builds itself (tests/settings/externalSettingsChange.test.ts).
+export class Plugin {
+  app: unknown;
+  manifest: unknown;
+  constructor(app?: unknown, manifest?: unknown) {
+    this.app = app;
+    this.manifest = manifest;
+  }
+}
+export class PluginSettingTab {
+  app: unknown;
+  containerEl: HTMLElement = document.createElement("div");
+  constructor(app: unknown, _plugin: unknown) {
+    this.app = app;
+  }
+}
+export class AbstractInputSuggest<T> {
+  constructor(_app: unknown, _inputEl: HTMLInputElement) {}
+  close(): void {}
+  protected _items?: T[];
+}
+export class FuzzySuggestModal<T> extends SuggestModal<T> {
+  getSuggestions(): T[] { return []; }
+  renderSuggestion(): void {}
+  onChooseSuggestion(): void {}
+}
+export class TFolder {}
+export class TAbstractFile {}
