@@ -94,6 +94,9 @@ export const SNAPSHOTS_FENCE_CLOSE = "```";
 // Hardcoded per the "for simplicity" framing of the feature — not a user
 // setting.
 export const MAX_DRAWING_SNAPSHOTS = 5;
+// Automatic versions (saved by scripts with `auto: true`, see api.ts) have their
+// own pool so they never take a manual slot; a full pool drops its oldest.
+export const MAX_AUTO_DRAWING_SNAPSHOTS = 5;
 
 export const EMPTY_SVG =
   `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">` +

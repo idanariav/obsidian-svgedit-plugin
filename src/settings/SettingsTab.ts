@@ -260,6 +260,25 @@ export class SvgSettingsTab extends PluginSettingTab {
           }),
       );
 
+    // ── Versions ─────────────────────────────────────────────────────────────
+    new Setting(containerEl).setHeading().setName("Versions");
+
+    new Setting(containerEl)
+      .setName("Automatic versions expire after (days)")
+      .setDesc(
+        "Versions saved automatically by scripts are removed after this many days, the next time the drawing's versions are written or through \"Remove expired automatic versions\". 0 keeps them until the automatic pool is full. Versions you save yourself never expire.",
+      )
+      .addText((t) =>
+        t
+          .setValue(String(this.plugin.settings.autoVersionKeepDays))
+          .onChange(async (v) => {
+            const days = Number(v);
+            if (!Number.isFinite(days) || days < 0) return;
+            this.plugin.settings.autoVersionKeepDays = Math.floor(days);
+            await this.plugin.saveSettings();
+          }),
+      );
+
     // ── File sync ────────────────────────────────────────────────────────────
     new Setting(containerEl).setHeading().setName("File sync");
 

@@ -12,6 +12,7 @@ import type { EditorHostApi } from "../../svgedit-dist/hostApi";
 import { createSvgeditLogSink } from "../debug/svgeditLogSink";
 import type SvgPlugin from "../main";
 import { extractSvg, replaceSvg, reconcileLinkedFiles, getCanvasBg, setCanvasBg, getDrawingVersion, setDrawingVersion, encodeGradientBg, decodeGradientBg, parseGradientElement, isEmptyDrawing, namespaceSvgIds, extractSnapshots, replaceSnapshots, genSnapshotId, type DrawingSnapshot } from "../data/SvgData";
+import { manualSnapshots, pruneExpiredSnapshots } from "../data/versions";
 import { runMigrations } from "../data/migrations";
 import { refreshLockedEmbeds } from "../data/lockedEmbeds";
 import { putBackup, getBackup, deleteBackup } from "../data/drawingBackup";
@@ -567,7 +568,8 @@ export class SvgView extends TextFileView {
   async setViewData(data: string, _clear: boolean): Promise<void> {
     this.log("view-load", { bytes: data.length });
     this.currentData = data;
-    this.snapshots = extractSnapshots(data);
+    // Expired automatic versions go now; the next save writes the list without them.
+    this.snapshots = pruneExpiredSnapshots(extractSnapshots(data), this.plugin.settings.autoVersionKeepDays);
     const gen = ++this.loadGen; // uniquely identifies this load
     let stored = extractSvg(data) ?? EMPTY_SVG;
 
@@ -998,7 +1000,7 @@ export class SvgView extends TextFileView {
    *  responsible for only offering this action under MAX_DRAWING_SNAPSHOTS —
    *  at capacity, replaceSnapshot() is the way to save new content. */
   async saveSnapshot(name: string): Promise<void> {
-    if (!this.svgEditor || this.snapshots.length >= MAX_DRAWING_SNAPSHOTS) return;
+    if (!this.svgEditor || manualSnapshots(this.snapshots).length >= MAX_DRAWING_SNAPSHOTS) return;
     const svg = this.stampCanvasBg(this.svgEditor.svgCanvas.getSvgString());
     this.snapshots = [
       ...this.snapshots,

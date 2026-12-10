@@ -152,7 +152,41 @@ a "final" version. Also reachable via the history-icon button in the drawing's t
 Restoring a version doesn't delete anything — you can switch back and forth between
 saved versions as many times as you like.
 
+Scripts can also save **automatic** versions (see the [scripting API](api.md)), such as a
+backup taken before a script rewrites the drawing. They're marked "automatic" in the list,
+don't take one of your 5 slots (they have 5 of their own, and a new one replaces the
+oldest when they're full), and are removed after the number of days set in
+[Automatic versions expire after](settings.md#automatic-versions-expire-after-days).
+Versions you save yourself never expire.
+
 Only available when a drawing is open.
+
+---
+
+## Manage versions across the vault… / Remove expired automatic versions
+
+**Manage versions across the vault…** lists every saved version in the vault, grouped by
+name, with how many drawings have it (hover the count for their paths) and how many are
+automatic or expired. Type in **Filter** to narrow the list. **Remove from all** removes
+that version from every drawing that has it, after a second click to confirm. When some
+automatic versions have expired, a **Remove expired** button removes them all.
+
+**Remove expired automatic versions** does the same without opening the window.
+Expired versions are also removed whenever a drawing's versions are saved, so this is
+only needed to clean up drawings you haven't touched since.
+
+Available anywhere, no drawing needs to be open.
+
+---
+
+## Re-export all drawings / Re-export drawings in folder
+
+Runs each drawing's automatic export again, as if it were saved: the companion SVG/PNG
+files and frame files, following each file's own [export settings](settings.md#auto-export).
+Useful after a fix that changes how drawings render. **Re-export all drawings** covers the
+whole vault; **Re-export drawings in folder** (right-click a folder in the file explorer)
+covers that folder and its subfolders. A drawing that fails is skipped and listed at the
+end; the drawings themselves aren't changed.
 
 ---
 

@@ -434,6 +434,8 @@ export interface DrawingSnapshot {
   /** ISO timestamp. */
   createdAt: string;
   svg: string;
+  /** Saved automatically (by a script): its own pool, expires (see versions.ts). */
+  auto?: boolean;
 }
 
 const RAW_SNAPSHOTS_BLOCK_REGEX =

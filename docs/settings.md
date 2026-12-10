@@ -106,6 +106,18 @@ See [`svg-export-frame`](frontmatter.md#svg-export-frame) for setting this per-f
 
 ---
 
+## Versions
+
+### Automatic versions expire after (days)
+
+Default: **30**. Automatic versions (saved by scripts, see the [scripting API](api.md))
+older than this are removed the next time the drawing's versions are saved, or by
+[Remove expired automatic versions](commands.md#manage-versions-across-the-vault--remove-expired-automatic-versions).
+**0** keeps them until a drawing's 5 automatic slots are full. Versions you save yourself
+never expire.
+
+---
+
 ## File sync
 
 ### Keep companion files in sync

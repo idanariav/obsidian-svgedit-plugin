@@ -5,6 +5,7 @@ import type { DrawingSnapshot } from "../data/SvgData";
 import { ExportModal } from "./ExportModal";
 import { CompareModal } from "./CompareModal";
 import { MAX_DRAWING_SNAPSHOTS } from "../constants";
+import { isAutoSnapshot, manualSnapshots } from "../data/versions";
 
 /** A short relative-time label ("just now", "5m ago", "3h ago", "2d ago"). */
 function formatRelativeTime(iso: string): string {
@@ -14,6 +15,15 @@ function formatRelativeTime(iso: string): string {
   const hours = Math.round(minutes / 60);
   if (hours < 24) return `${hours}h ago`;
   return `${Math.round(hours / 24)}d ago`;
+}
+
+/** "Saved 2d ago", plus the automatic tag and when it expires. */
+export function versionDescription(snapshot: DrawingSnapshot, keepDays: number): string {
+  const saved = `Saved ${formatRelativeTime(snapshot.createdAt)}`;
+  if (!isAutoSnapshot(snapshot)) return saved;
+  if (!(keepDays > 0)) return `${saved} · automatic`;
+  const left = keepDays - (Date.now() - Date.parse(snapshot.createdAt)) / 86400000;
+  return `${saved} · automatic, expires ${left < 1 ? "within a day" : `in ${Math.floor(left)}d`}`;
 }
 
 /**
@@ -52,7 +62,7 @@ export class VersionsModal extends Modal {
       contentEl.createEl("p", { text: "No saved versions yet." });
     }
     for (const snapshot of snapshots) this.renderRow(snapshot);
-    this.renderSaveNew(snapshots.length);
+    this.renderSaveNew(manualSnapshots(snapshots).length);
   }
 
   private renderRow(snapshot: DrawingSnapshot): void {
@@ -80,7 +90,7 @@ export class VersionsModal extends Modal {
     new Setting(contentEl)
       .setClass("svg-plugin-version-row")
       .setName(snapshot.name)
-      .setDesc(`Saved ${formatRelativeTime(snapshot.createdAt)}`)
+      .setDesc(versionDescription(snapshot, this.plugin.settings.autoVersionKeepDays))
       .addButton((b) =>
         b.setButtonText("Restore").setCta().onClick(() => void this.doRestore(snapshot.id)),
       )

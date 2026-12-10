@@ -89,6 +89,8 @@ export interface SvgPluginSettings {
   autoExportSvg: boolean;
   autoExportPng: boolean;
   pngScale: number;
+  /** Days after which automatic versions are removed (0 = never). See data/versions.ts. */
+  autoVersionKeepDays: number;
   defaultCanvasWidth: number;
   defaultCanvasHeight: number;
   drawingsFolder: string;
@@ -218,6 +220,7 @@ export const DEFAULT_SETTINGS: SvgPluginSettings = {
   autoExportSvg: true,
   autoExportPng: true,
   pngScale: 1,
+  autoVersionKeepDays: 30,
   defaultCanvasWidth: 800,
   defaultCanvasHeight: 600,
   drawingsFolder: "",

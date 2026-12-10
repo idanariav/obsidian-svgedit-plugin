@@ -1,4 +1,4 @@
-import { App, MarkdownView, Notice, normalizePath, parseYaml, TFile } from "obsidian";
+import { App, MarkdownView, Notice, normalizePath, parseYaml, TFile, TFolder } from "obsidian";
 import type SvgPlugin from "./main";
 import { SvgView } from "./view/SvgView";
 import { NewDrawingModal } from "./modals/NewDrawingModal";
@@ -7,9 +7,11 @@ import { exportDrawing } from "./export/exporter";
 import { listFrames } from "./export/frames";
 import { ExportModal } from "./modals/ExportModal";
 import { VersionsModal } from "./modals/VersionsModal";
+import { VaultVersionsModal } from "./modals/VaultVersionsModal";
 import { EditorCommandModal } from "./modals/EditorCommandModal";
 import { extractSvg, replaceSvg, createDrawingTemplate } from "./data/SvgData";
 import { uniqueVaultPath } from "./data/uniqueName";
+import { manualSnapshots } from "./data/versions";
 import { stripTemplaterSyntax, applyTemplateFrontmatter } from "./data/templateFrontmatter";
 import { createNoteViaTemplater } from "./integrations/templater";
 import {
@@ -373,7 +375,7 @@ export function registerCommands(plugin: SvgPlugin): void {
       const view = getActiveSvgView(plugin);
       if (!view) return false;
       if (!checking) {
-        const count = view.listSnapshots().length;
+        const count = manualSnapshots(view.listSnapshots()).length;
         if (count >= MAX_DRAWING_SNAPSHOTS) {
           // At capacity — open the manager so the user can pick a slot to
           // replace instead of silently failing.
@@ -388,6 +390,54 @@ export function registerCommands(plugin: SvgPlugin): void {
       return true;
     },
   });
+
+  plugin.addCommand({
+    id: "manage-vault-versions",
+    name: "Manage versions across the vault…",
+    callback: () => new VaultVersionsModal(plugin).open(),
+  });
+
+  plugin.addCommand({
+    id: "remove-expired-versions",
+    name: "Remove expired automatic versions",
+    callback: async () => {
+      const removed = await plugin.api.pruneExpiredVersions();
+      new Notice(`Removed ${removed} expired version${removed === 1 ? "" : "s"}`);
+    },
+  });
+
+  // Bulk re-export, e.g. after a fix that changes how drawings render.
+  plugin.addCommand({
+    id: "export-all-drawings",
+    name: "Re-export all drawings",
+    callback: () => void exportAllDrawings(plugin),
+  });
+
+  plugin.registerEvent(
+    plugin.app.workspace.on("file-menu", (menu, file) => {
+      if (!(file instanceof TFolder)) return;
+      menu.addItem((item) =>
+        item
+          .setTitle("Re-export drawings in folder")
+          .setIcon("image-down")
+          .onClick(() => void exportAllDrawings(plugin, file.path)),
+      );
+    }),
+  );
+}
+
+/** Run every drawing's auto-export (in `folder`, or the whole vault) and report the result. */
+async function exportAllDrawings(plugin: SvgPlugin, folder?: string): Promise<void> {
+  const where = folder && folder !== "/" ? `in "${folder}"` : "in the vault";
+  const progress = new Notice(`Exporting drawings ${where}…`, 0);
+  const { exported, failed } = await plugin.api.exportDrawings(folder === "/" ? undefined : folder);
+  progress.hide();
+  for (const f of failed) console.error("[Sketch Editor] bulk export failed:", f.path, f.error);
+  new Notice(
+    `Exported ${exported.length} drawing${exported.length === 1 ? "" : "s"} ${where}` +
+      (failed.length ? `; ${failed.length} failed (see console): ${failed.map((f) => f.path).join(", ")}` : ""),
+    failed.length ? 0 : 5000,
+  );
 }
 
 function getActiveSvgView(plugin: SvgPlugin): SvgView | null {
