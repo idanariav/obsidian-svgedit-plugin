@@ -72,3 +72,26 @@ export function addSnapshot(
 function oldestFirst(snapshots: DrawingSnapshot[]): DrawingSnapshot[] {
   return [...snapshots].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
 }
+
+/** The name a new hand-saved version gets by default: "Version N" after the manual ones, never a name already in use. */
+export function nextVersionName(snapshots: DrawingSnapshot[]): string {
+  const taken = new Set(snapshots.map((s) => s.name));
+  let n = manualSnapshots(snapshots).length + 1;
+  while (taken.has(`Version ${n}`)) n++;
+  return `Version ${n}`;
+}
+
+/**
+ * The name to save a new version under: the one typed (trimmed), or the default when nothing was typed. A name already in
+ * use is refused rather than taken, since saving under it would replace that version (`addSnapshot`).
+ */
+export function chooseVersionName(
+  typed: string,
+  snapshots: DrawingSnapshot[],
+): { name: string } | { error: string } {
+  const name = typed.trim() || nextVersionName(snapshots);
+  if (snapshots.some((s) => s.name === name)) {
+    return { error: `A version named "${name}" already exists. Pick another name, or use "Replace with current" on it.` };
+  }
+  return { name };
+}

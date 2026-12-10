@@ -5,7 +5,8 @@ import type { DrawingSnapshot } from "../data/SvgData";
 import { ExportModal } from "./ExportModal";
 import { CompareModal } from "./CompareModal";
 import { MAX_DRAWING_SNAPSHOTS } from "../constants";
-import { isAutoSnapshot, manualSnapshots } from "../data/versions";
+import { isAutoSnapshot, manualSnapshots, nextVersionName } from "../data/versions";
+import { saveNamedVersion } from "./SaveVersionModal";
 
 /** A short relative-time label ("just now", "5m ago", "3h ago", "2d ago"). */
 function formatRelativeTime(iso: string): string {
@@ -29,7 +30,7 @@ export function versionDescription(snapshot: DrawingSnapshot, keepDays: number):
 /**
  * Drawing-versioning manager: lists up to MAX_DRAWING_SNAPSHOTS saved
  * snapshots of the current drawing with Restore/Compare/Rename/Replace/Delete/Export
- * actions, plus saving the live canvas as a new version. When all slots are
+ * actions, plus saving the live canvas as a new version under a name the user types (or the default). When all slots are
  * full, "Replace with current" on an existing row is the only way to save new
  * content — the always-visible list doubles as the "pick a slot to replace"
  * prompt, so there's no separate confirmation dialog. Destructive actions
@@ -41,6 +42,8 @@ export class VersionsModal extends Modal {
   private readonly view: SvgView;
   private renamingId: string | null = null;
   private newName = "";
+  /** the name typed for the next new version (blank: the default "Version N") */
+  private saveName = "";
 
   constructor(plugin: SvgPlugin, view: SvgView) {
     super(plugin.app);
@@ -122,25 +125,36 @@ export class VersionsModal extends Modal {
   private renderSaveNew(count: number): void {
     const { contentEl } = this;
     const atCapacity = count >= MAX_DRAWING_SNAPSHOTS;
-    new Setting(contentEl)
+    const setting = new Setting(contentEl)
       .setName("Save current as new version")
       .setDesc(
         atCapacity
           ? `All ${MAX_DRAWING_SNAPSHOTS} slots are full — replace or delete a version above to save new content.`
-          : `Version ${count + 1}`,
-      )
-      .addButton((b) =>
-        b
-          .setButtonText("Save")
-          .setCta()
-          .setDisabled(atCapacity)
-          .onClick(() => void this.doSaveNew(count)),
+          : "Name it, or leave it blank for the default.",
       );
+    if (!atCapacity) {
+      setting.addText((text) => {
+        text
+          .setPlaceholder(nextVersionName(this.view.listSnapshots()))
+          .setValue(this.saveName)
+          .onChange((v) => { this.saveName = v; });
+        text.inputEl.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") { e.preventDefault(); void this.doSaveNew(); }
+        });
+      });
+    }
+    setting.addButton((b) =>
+      b
+        .setButtonText("Save")
+        .setCta()
+        .setDisabled(atCapacity)
+        .onClick(() => void this.doSaveNew()),
+    );
   }
 
-  private async doSaveNew(count: number): Promise<void> {
-    await this.view.saveSnapshot(`Version ${count + 1}`);
-    new Notice("Saved new version");
+  private async doSaveNew(): Promise<void> {
+    if (!(await saveNamedVersion(this.view, this.saveName))) return;
+    this.saveName = "";
     this.render();
   }
 

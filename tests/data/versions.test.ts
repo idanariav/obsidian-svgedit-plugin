@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { addSnapshot, isExpiredSnapshot, manualSnapshots, pruneExpiredSnapshots } from "../../src/data/versions";
+import { addSnapshot, chooseVersionName, isExpiredSnapshot, manualSnapshots, nextVersionName, pruneExpiredSnapshots } from "../../src/data/versions";
 import type { DrawingSnapshot } from "../../src/data/SvgData";
 
 const DAY = 86400000;
@@ -58,5 +58,25 @@ describe("expiry", () => {
   it("prunes expired automatic versions and keeps the rest in order", () => {
     const list = [snap("m", 90), snap("old", 40, true), snap("new", 1, true)];
     expect(pruneExpiredSnapshots(list, 30).map((s) => s.name)).toEqual(["m", "new"]);
+  });
+});
+
+describe("nextVersionName", () => {
+  it("numbers after the manual versions, skipping a name still in use", () => {
+    expect(nextVersionName([])).toBe("Version 1");
+    // Version 1 was deleted: two manual versions left, but "Version 3" exists, so the default must not reuse it
+    expect(nextVersionName([snap("Version 2", 2), snap("Version 3", 1), snap("Before", 0, true)])).toBe("Version 4");
+  });
+});
+
+describe("chooseVersionName", () => {
+  const list = [snap("Version 1", 1), snap("Draft", 0)];
+  it("takes the typed name, trimmed, and falls back to the default when nothing was typed", () => {
+    expect(chooseVersionName("  Final layout ", list)).toEqual({ name: "Final layout" });
+    expect(chooseVersionName("   ", list)).toEqual({ name: "Version 3" });
+  });
+  it("refuses a name already in use, which would replace that version", () => {
+    const r = chooseVersionName("Draft", list);
+    expect("error" in r && r.error).toMatch(/"Draft" already exists/);
   });
 });

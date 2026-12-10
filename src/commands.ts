@@ -7,6 +7,7 @@ import { exportDrawing } from "./export/exporter";
 import { listFrames } from "./export/frames";
 import { ExportModal } from "./modals/ExportModal";
 import { VersionsModal } from "./modals/VersionsModal";
+import { SaveVersionModal, saveNamedVersion } from "./modals/SaveVersionModal";
 import { VaultVersionsModal } from "./modals/VaultVersionsModal";
 import { EditorCommandModal } from "./modals/EditorCommandModal";
 import { extractSvg, replaceSvg, createDrawingTemplate } from "./data/SvgData";
@@ -381,11 +382,22 @@ export function registerCommands(plugin: SvgPlugin): void {
           // replace instead of silently failing.
           new VersionsModal(plugin, view).open();
         } else {
-          view
-            .saveSnapshot(`Version ${count + 1}`)
-            .then(() => new Notice("Saved new version"))
-            .catch((e: unknown) => new Notice(`Could not save version: ${(e as Error).message}`));
+          void saveNamedVersion(view, "");
         }
+      }
+      return true;
+    },
+  });
+
+  plugin.addCommand({
+    id: "save-drawing-version-as",
+    name: "Save drawing version as…",
+    checkCallback: (checking) => {
+      const view = getActiveSvgView(plugin);
+      if (!view) return false;
+      if (!checking) {
+        if (manualSnapshots(view.listSnapshots()).length >= MAX_DRAWING_SNAPSHOTS) new VersionsModal(plugin, view).open();
+        else new SaveVersionModal(plugin.app, view).open();
       }
       return true;
     },

@@ -125,7 +125,7 @@ instead.
 
 ---
 
-## Manage drawing versions… / Save drawing version
+## Manage drawing versions… / Save drawing version / Save drawing version as…
 
 Drawing versioning lets you save up to **5 snapshots** of a drawing, freely switch the
 live canvas between them, and export any one of them — handy when you're debating how
@@ -136,8 +136,9 @@ a "final" version. Also reachable via the history-icon button in the drawing's t
   has **Restore** (loads it into the canvas, replacing the current content — your
   in-progress edits are saved first so nothing is lost), **Rename**, **Replace with
   current** (overwrite that slot with what's on the canvas now), **Export** (export
-  that version directly, without restoring it first), and **Delete**. There's also a
-  button to save the current canvas as a brand-new version.
+  that version directly, without restoring it first), and **Delete**. Below the list,
+  type a name and press **Save** (or Enter) to save the current canvas as a brand-new
+  version under that name; leave it blank for the default name.
 - **Compare** (on each version) opens a comparison window, with the current drawing on
   one side and that version on the other; either side can be switched to any saved
   version. **Side by side** shows them next to each other (stacked on a phone);
@@ -146,8 +147,11 @@ a "final" version. Also reachable via the history-icon button in the drawing's t
   **Comments** shows or hides comment layers (always left out of exports). Each saved
   version has a **Restore** button there too.
 - **Save drawing version** is a quick, one-click way to save a new version without
-  opening the dialog — it auto-names it ("Version 1", "Version 2", …). If all 5 slots
-  are already full, it opens the manager instead so you can pick a version to replace.
+  opening the dialog — it auto-names it ("Version 1", "Version 2", …, never a name
+  already in use). **Save drawing version as…** asks for the name first. A name that
+  another version already has is refused (use **Replace with current** on that version
+  instead). If all 5 slots are already full, both open the manager instead so you can
+  pick a version to replace.
 
 Restoring a version doesn't delete anything — you can switch back and forth between
 saved versions as many times as you like.
