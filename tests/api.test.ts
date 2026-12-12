@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { TFile } from "obsidian";
 import { createApi } from "../src/api";
-import { createDrawingTemplate, extractSnapshots, getDrawingVersion } from "../src/data/SvgData";
+import { createDrawingTemplate, extractSnapshots, getDrawingVersion, replaceSnapshots } from "../src/data/SvgData";
+import { setActiveSnapshot } from "../src/data/versions";
 
 vi.mock("../src/view/SvgView", () => ({ SvgView: class {} }));
 vi.mock("../src/data/frontmatter", () => ({
@@ -9,16 +10,20 @@ vi.mock("../src/data/frontmatter", () => ({
   isSvgDrawingFile: (_app: unknown, f: { path: string }) => !f.path.endsWith("note.md"),
 }));
 const autoExport = vi.fn(async () => {});
-vi.mock("../src/export/exporter", () => ({ autoExport: (...a: unknown[]) => autoExport(...(a as [])) }));
+vi.mock("../src/export/exporter", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/export/exporter")>()),
+  autoExport: (...a: unknown[]) => autoExport(...(a as [])),
+}));
 
 const svg = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600">${body}</svg>`;
 
 function setup(initial: string | Record<string, string>, settings: Record<string, unknown> = {}) {
   const files: Record<string, string> = typeof initial === "string" ? { "d/obj.md": initial } : { ...initial };
   const tfiles = Object.keys(files).map((path) => Object.assign(new TFile(), { path }));
+  const deleted: string[] = [];
   const plugin = {
     manifest: { version: "9.9.9" },
-    settings: { compressDrawingData: true, autoVersionKeepDays: 30, ...settings },
+    settings: { compressDrawingData: true, autoVersionKeepDays: 30, exportFolderMappings: [], frameExportManifest: {}, ...settings },
     saveSettings: async () => {},
     app: {
       vault: {
@@ -27,11 +32,19 @@ function setup(initial: string | Record<string, string>, settings: Record<string
         read: async (f: TFile) => files[f.path],
         cachedRead: async (f: TFile) => files[f.path],
         modify: async (f: TFile, c: string) => void (files[f.path] = c),
+        delete: async (f: TFile) => {
+          deleted.push(f.path);
+          tfiles.splice(tfiles.indexOf(f), 1);
+        },
       },
       workspace: { getLeavesOfType: () => [] },
     },
   } as never;
-  return { api: createApi(plugin), files, get content() { return files["d/obj.md"]; } };
+  return {
+    api: createApi(plugin), files, tfiles, deleted,
+    settings: (plugin as { settings: { frameExportManifest: Record<string, string[]> } }).settings,
+    get content() { return files["d/obj.md"]; },
+  };
 }
 
 describe("SketchEditorApi", () => {
@@ -147,6 +160,32 @@ describe("SketchEditorApi", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("exports under the active version's name, and none when no version is active", async () => {
+    const env = setup(createDrawingTemplate(true, svg("<rect/>")));
+    autoExport.mockClear();
+    await env.api.exportDrawing("d/obj.md");
+    expect((autoExport.mock.calls[0] as unknown[])[7]).toBeUndefined();
+
+    await env.api.saveVersion("d/obj.md", "Draft A", svg("<circle/>"));
+    const [a] = extractSnapshots(env.content);
+    env.files["d/obj.md"] = replaceSnapshots(env.content, setActiveSnapshot(extractSnapshots(env.content), a.id), true);
+    autoExport.mockClear();
+    await env.api.exportDrawing("d/obj.md");
+    expect((autoExport.mock.calls[0] as unknown[])[7]).toEqual({ id: a.id, name: "Draft A" });
+  });
+
+  it("deleting a version deletes its exported files and forgets them", async () => {
+    const env = setup(createDrawingTemplate(true, svg("<rect/>")));
+    await env.api.saveVersion("d/obj.md", "A", svg("<circle/>"));
+    const [a] = extractSnapshots(env.content);
+    for (const p of ["d/obj-A.png", "d/obj-A-hero.svg", "d/obj.png"]) env.tfiles.push(Object.assign(new TFile(), { path: p }));
+    env.settings.frameExportManifest[`d/obj.md::${a.id}`] = ["d/obj-A-hero.svg"];
+
+    expect(await env.api.deleteVersion("d/obj.md", "A")).toBe(true);
+    expect(env.deleted.sort()).toEqual(["d/obj-A-hero.svg", "d/obj-A.png"]);
+    expect(env.settings.frameExportManifest).toEqual({});
   });
 
   it("exports every drawing in a folder and reports failures without stopping", async () => {

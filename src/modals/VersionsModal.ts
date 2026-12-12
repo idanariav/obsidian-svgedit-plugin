@@ -18,11 +18,12 @@ function formatRelativeTime(iso: string): string {
   return `${Math.round(hours / 24)}d ago`;
 }
 
-/** "Saved 2d ago", plus the automatic tag and when it expires. */
+/** "Saved 2d ago", plus the automatic tag and when it expires; "Active · " first for the version exports are named after. */
 export function versionDescription(snapshot: DrawingSnapshot, keepDays: number): string {
-  const saved = `Saved ${formatRelativeTime(snapshot.createdAt)}`;
+  const saved = `${snapshot.active ? "Active · " : ""}Saved ${formatRelativeTime(snapshot.createdAt)}`;
   if (!isAutoSnapshot(snapshot)) return saved;
-  if (!(keepDays > 0)) return `${saved} · automatic`;
+  // The active version never expires (isExpiredSnapshot).
+  if (!(keepDays > 0) || snapshot.active) return `${saved} · automatic`;
   const left = keepDays - (Date.now() - Date.parse(snapshot.createdAt)) / 86400000;
   return `${saved} · automatic, expires ${left < 1 ? "within a day" : `in ${Math.floor(left)}d`}`;
 }
@@ -177,7 +178,14 @@ export class VersionsModal extends Modal {
 
   private async commitRename(id: string): Promise<void> {
     const name = this.newName.trim();
-    if (name) await this.view.renameSnapshot(id, name);
+    if (name) {
+      try {
+        await this.view.renameSnapshot(id, name);
+      } catch (e) {
+        new Notice(`Could not rename version: ${(e as Error).message}`);
+        return;
+      }
+    }
     this.renamingId = null;
     this.render();
   }

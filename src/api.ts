@@ -13,7 +13,8 @@ import {
   setDrawingVersion,
 } from "./data/SvgData";
 import type { DrawingSnapshot } from "./data/SvgData";
-import { addSnapshot, isExpiredSnapshot, pruneExpiredSnapshots } from "./data/versions";
+import { activeSnapshot, addSnapshot, isExpiredSnapshot, pruneExpiredSnapshots } from "./data/versions";
+import { removeVersionExports } from "./fileSync";
 import { runMigrations } from "./data/migrations";
 import { isSvgDrawingFile, resolveEffectiveSettings } from "./data/frontmatter";
 import { autoExport } from "./export/exporter";
@@ -73,7 +74,7 @@ export interface SketchEditorApi {
   listVersions(path: string): Promise<VersionInfo[]>;
   /** The SVG saved as version `name`, or null when there is none. */
   readVersion(path: string, name: string): Promise<string | null>;
-  /** Remove version `name`; resolves false when the drawing has no such version. */
+  /** Remove version `name` and its exported files; resolves false when the drawing has no such version. */
   deleteVersion(path: string, name: string): Promise<boolean>;
   /** Every drawing's versions, optionally only those named `name`. */
   listAllVersions(name?: string): Promise<VaultVersionInfo[]>;
@@ -81,7 +82,10 @@ export interface SketchEditorApi {
   deleteVersionEverywhere(name: string): Promise<string[]>;
   /** Remove expired automatic versions from every drawing; resolves how many were removed. */
   pruneExpiredVersions(): Promise<number>;
-  /** Run the file's auto-export (companions and frames, per its resolved settings). */
+  /**
+   * Run the file's auto-export (companions and frames, per its resolved settings). With an active version (the one
+   * last restored or saved in the editor), the files carry its name: `drawing-<version>.png`.
+   */
   exportDrawing(path: string): Promise<void>;
   /**
    * Run the auto-export of every drawing in `folder` (and its subfolders), or of
@@ -133,12 +137,13 @@ export function createApi(plugin: SvgPlugin): SketchEditorApi {
 
     async deleteVersion(path, name) {
       const file = drawingFile(app, path);
-      let found = false;
+      let found: DrawingSnapshot | undefined;
       await editVersions(file, (snapshots) => {
-        found = snapshots.some((s) => s.name === name);
+        found = snapshots.find((s) => s.name === name);
         return snapshots.filter((s) => s.name !== name);
       });
-      return found;
+      if (found) await removeVersionExports(plugin, file.path, found);
+      return !!found;
     },
 
     async listAllVersions(name) {
@@ -176,12 +181,17 @@ export function createApi(plugin: SvgPlugin): SketchEditorApi {
 
     async exportDrawing(path) {
       const file = drawingFile(app, path);
-      const stored = extractSvg(await app.vault.read(file));
+      const content = await app.vault.read(file);
+      const stored = extractSvg(content);
       if (!stored) throw new Error(`No drawing in "${file.path}"`);
+      const active = activeSnapshot(extractSnapshots(content));
       const bg = getCanvasBg(stored);
       const svg = setDrawingVersion(runMigrations(setCanvasBg(stored, null), getDrawingVersion(stored)), null);
       const effective = resolveEffectiveSettings(app, file, plugin.settings);
-      await autoExport(app, file, svg, plugin.settings, effective, bg ?? "#ffffff", () => plugin.saveSettings());
+      await autoExport(
+        app, file, svg, plugin.settings, effective, bg ?? "#ffffff", () => plugin.saveSettings(),
+        active ? { id: active.id, name: active.name } : undefined,
+      );
     },
 
     async exportDrawings(folder) {

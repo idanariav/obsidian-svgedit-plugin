@@ -436,6 +436,12 @@ export interface DrawingSnapshot {
   svg: string;
   /** Saved automatically (by a script): its own pool, expires (see versions.ts). */
   auto?: boolean;
+  /**
+   * The version the live canvas was last restored from or saved as (at most one per drawing). Exports carry its name as
+   * a suffix (`drawing-<name>.png`), so switching versions never overwrites another version's image. None active: the
+   * plain `drawing.png`.
+   */
+  active?: boolean;
 }
 
 const RAW_SNAPSHOTS_BLOCK_REGEX =

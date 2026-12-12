@@ -107,9 +107,10 @@ export class ExportModal extends Modal {
     // never overwritten by the whole-canvas companion that auto-export-on-save
     // (re)writes. Whole-canvas exports use the normal companion path. A
     // version export is likewise suffixed with its label so it can't collide
-    // with the normal companion file or another version's export.
-    const suffix =
-      (this.source ? frameFileSuffix(this.source.label) : "") + frameFileSuffix(this.frameName);
+    // with the normal companion file or another version's export; the live
+    // canvas carries the active version's name, as auto-export does.
+    const versionName = this.source?.label ?? this.view.activeVersion()?.name ?? "";
+    const suffix = frameFileSuffix(versionName) + frameFileSuffix(this.frameName);
     try {
       if (this.format === "svg") {
         await exportSvg(this.app, file, svgString, this.plugin.settings, this.frameName, suffix);

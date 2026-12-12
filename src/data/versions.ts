@@ -1,11 +1,12 @@
 /**
  * Rules for a drawing's saved versions: the manual and automatic pools, adding a
  * version (same name replaces, a full automatic pool drops its oldest), and the
- * expiry of automatic versions. Pure functions over the snapshot list; the file
- * format lives in SvgData.ts (extractSnapshots/replaceSnapshots).
+ * expiry of automatic versions, the active version and the filename suffix its exports carry. Pure functions over the
+ * snapshot list; the file format lives in SvgData.ts (extractSnapshots/replaceSnapshots).
  */
 import { MAX_DRAWING_SNAPSHOTS, MAX_AUTO_DRAWING_SNAPSHOTS } from "../constants";
 import { genSnapshotId, type DrawingSnapshot } from "./SvgData";
+import { fileNameSuffix } from "./uniqueName";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -18,9 +19,12 @@ export function manualSnapshots(snapshots: DrawingSnapshot[]): DrawingSnapshot[]
   return snapshots.filter((s) => !isAutoSnapshot(s));
 }
 
-/** An automatic version older than `keepDays` days. `keepDays` 0 means automatic versions never expire. */
+/**
+ * An automatic version older than `keepDays` days. `keepDays` 0 means automatic versions never expire, and neither does
+ * the active one (it is what the drawing's exports are named after).
+ */
 export function isExpiredSnapshot(s: DrawingSnapshot, keepDays: number, now = Date.now()): boolean {
-  if (!isAutoSnapshot(s) || !(keepDays > 0)) return false;
+  if (!isAutoSnapshot(s) || s.active || !(keepDays > 0)) return false;
   const created = Date.parse(s.createdAt);
   return Number.isFinite(created) && now - created > keepDays * DAY_MS;
 }
@@ -35,8 +39,9 @@ export function pruneExpiredSnapshots(
 
 /**
  * Add `svg` as version `name`. A version of the same name is replaced in place
- * (keeping its id, taking the new kind). A manual version throws when the manual
- * pool is full; an automatic one drops the oldest automatic version instead.
+ * (keeping its id and active state, taking the new kind). A manual version throws when the manual
+ * pool is full; an automatic one drops the oldest automatic version instead (never the active one).
+ * A name whose export filename would collide with another version's throws (see versionNameError).
  */
 export function addSnapshot(
   snapshots: DrawingSnapshot[],
@@ -46,12 +51,17 @@ export function addSnapshot(
 ): DrawingSnapshot[] {
   const auto = opts.auto === true;
   const existing = snapshots.find((s) => s.name === name);
+  if (!existing) {
+    const error = versionNameError(name, snapshots);
+    if (error) throw new Error(error);
+  }
   const snap: DrawingSnapshot = {
     id: existing?.id ?? genSnapshotId(),
     name,
     createdAt: new Date().toISOString(),
     svg,
     ...(auto ? { auto: true } : {}),
+    ...(existing?.active ? { active: true } : {}),
   };
   const others = snapshots.filter((s) => s !== existing);
   const pool = others.filter((s) => isAutoSnapshot(s) === auto);
@@ -61,7 +71,8 @@ export function addSnapshot(
     if (!auto) {
       throw new Error(`${opts.label ? `"${opts.label}" ` : ""}already has ${MAX_DRAWING_SNAPSHOTS} versions; delete one first`);
     }
-    const drop = new Set(oldestFirst(pool).slice(0, pool.length - max + 1));
+    const droppable = pool.filter((s) => !s.active);
+    const drop = new Set(oldestFirst(droppable).slice(0, pool.length - max + 1));
     kept = others.filter((s) => !drop.has(s));
   }
   if (!existing) return [...kept, snap];
@@ -93,5 +104,39 @@ export function chooseVersionName(
   if (snapshots.some((s) => s.name === name)) {
     return { error: `A version named "${name}" already exists. Pick another name, or use "Replace with current" on it.` };
   }
-  return { name };
+  const error = versionNameError(name, snapshots);
+  return error ? { error } : { name };
+}
+
+/** The suffix a version's exports carry: `drawing-<suffix>.png`. */
+export function versionFileSuffix(name: string): string {
+  return fileNameSuffix(name);
+}
+
+/**
+ * Why `name` can't be a version name (ignoring the version `exceptId`, the one being renamed), or null when it can: a
+ * version's exports are named after it, so two versions whose names give the same filename would overwrite each
+ * other's image, and a name with nothing filename-safe in it would overwrite the drawing's own.
+ */
+export function versionNameError(name: string, snapshots: DrawingSnapshot[], exceptId?: string): string | null {
+  const suffix = versionFileSuffix(name);
+  if (!suffix) return `"${name}" has no characters a file name can use.`;
+  const others = snapshots.filter((s) => s.id !== exceptId);
+  if (others.some((s) => s.name === name)) return `A version named "${name}" already exists.`;
+  // Case-insensitive: "-b" and "-B" are one file on macOS and Windows.
+  const clash = others.find((s) => versionFileSuffix(s.name).toLowerCase() === suffix.toLowerCase());
+  return clash ? `"${name}" would export to the same file as version "${clash.name}".` : null;
+}
+
+/** The version the live canvas belongs to, if any. */
+export function activeSnapshot(snapshots: DrawingSnapshot[]): DrawingSnapshot | undefined {
+  return snapshots.find((s) => s.active);
+}
+
+/** The list with version `id` active and no other (`null`: none active). */
+export function setActiveSnapshot(snapshots: DrawingSnapshot[], id: string | null): DrawingSnapshot[] {
+  return snapshots.map((s) => {
+    const { active: _, ...rest } = s;
+    return s.id === id ? { ...rest, active: true } : rest;
+  });
 }

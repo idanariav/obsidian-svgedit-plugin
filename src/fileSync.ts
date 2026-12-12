@@ -1,7 +1,8 @@
 import { TAbstractFile, TFile, normalizePath } from "obsidian";
 import type SvgPlugin from "./main";
 import type { SvgView } from "./view/SvgView";
-import { getCompanionPath } from "./export/exporter";
+import { getCompanionPath, exportManifestKey, exportManifestKeysOf } from "./export/exporter";
+import { versionFileSuffix } from "./data/versions";
 import { isSvgDrawingFile } from "./data/frontmatter";
 import { rewriteVaultLinks, rewriteDrawingVaultLinks } from "./data/SvgData";
 import { modifyDrawingFile } from "./drawingFile";
@@ -269,45 +270,127 @@ async function handleRename(
 }
 
 /**
- * Carry the drawing's per-frame exports (`<name>-<frame>.svg`, recorded in
- * `frameExportManifest` under the drawing's path) over to the new name: rename
- * each recorded file through the file manager (so links to it update) and
- * re-key the manifest. Without this they'd be orphaned under the old name and
- * the manifest would no longer know to clean them up.
+ * Carry the drawing's suffixed exports (per-frame `<name>-<frame>.svg` and per-version
+ * `<name>-<version>.png`, recorded in `frameExportManifest` under the drawing's path
+ * and its versions' keys) over to the new name: rename each recorded file through the
+ * file manager (so links to it update) and re-key the manifest. Without this they'd be
+ * orphaned under the old name and the manifest would no longer know to clean them up.
  */
 async function renameFrameExports(plugin: SvgPlugin, file: TFile, oldPath: string): Promise<void> {
   const manifest = plugin.settings.frameExportManifest;
-  const recorded = manifest?.[oldPath];
-  if (!recorded?.length) return;
+  if (!manifest) return;
+  const keys = exportManifestKeysOf(manifest, oldPath);
+  if (!keys.length) return;
 
-  const stem = (p: string) => normalizePath(getCompanionPath(p, "svg", plugin.settings)).replace(/\.svg$/, "");
-  const oldStem = stem(oldPath);
-  const newStem = stem(file.path);
+  const oldStem = companionStem(plugin, oldPath);
+  const newStem = companionStem(plugin, file.path);
+  for (const key of keys) {
+    // Same race as the companions above: a save may already have exported under
+    // the new name, which then wins.
+    const next = await moveExports(plugin, manifest[key], oldStem, newStem, "keep-target");
+    const newKey = file.path + key.slice(oldPath.length);
+    delete manifest[key];
+    manifest[newKey] = [...new Set([...(manifest[newKey] ?? []), ...next])];
+  }
+  await plugin.saveSettings();
+}
+
+/** A drawing's companion path without the extension: what a suffix is appended to. */
+function companionStem(plugin: SvgPlugin, drawingPath: string): string {
+  return normalizePath(getCompanionPath(drawingPath, "svg", plugin.settings)).replace(/\.svg$/, "");
+}
+
+/**
+ * Rename each file of `paths` that starts with `oldStem` to start with `newStem` instead, through the file manager so
+ * links to it follow. When the target exists, "keep-target" drops the source (a save already wrote the target, which
+ * is current) and "replace-target" deletes the target first (a stale file nothing records). Returns the new paths.
+ */
+async function moveExports(
+  plugin: SvgPlugin,
+  paths: string[],
+  oldStem: string,
+  newStem: string,
+  onConflict: "keep-target" | "replace-target",
+): Promise<string[]> {
+  const { vault, fileManager } = plugin.app;
   const next: string[] = [];
-  for (const path of recorded) {
+  for (const path of paths) {
     if (!path.startsWith(oldStem)) {
       next.push(path);
       continue;
     }
     const target = newStem + path.slice(oldStem.length);
-    const existing = plugin.app.vault.getAbstractFileByPath(path);
-    // Same race as the companions above: a save may already have exported under
-    // the new name, which then wins.
-    if (existing instanceof TFile && !(plugin.app.vault.getAbstractFileByPath(target) instanceof TFile)) {
+    const existing = vault.getAbstractFileByPath(path);
+    const occupant = vault.getAbstractFileByPath(target);
+    if (existing instanceof TFile && occupant instanceof TFile) {
+      if (onConflict === "keep-target") {
+        await vault.delete(existing);
+        next.push(target);
+        continue;
+      }
+      await vault.delete(occupant);
+    }
+    if (existing instanceof TFile) {
       try {
-        await plugin.app.fileManager.renameFile(existing, target);
+        await fileManager.renameFile(existing, target);
       } catch (e) {
-        console.error("[Sketch Editor] failed to rename frame export:", path, e);
+        console.error("[Sketch Editor] failed to rename export:", path, e);
         next.push(path);
         continue;
       }
-    } else if (existing instanceof TFile) {
-      await plugin.app.vault.delete(existing);
     }
     next.push(target);
   }
-  delete manifest[oldPath];
-  manifest[file.path] = [...new Set([...(manifest[file.path] ?? []), ...next])];
+  return next;
+}
+
+/**
+ * A version's export files: the ones recorded for it, plus its whole-canvas companions when they exist (a one-off
+ * export of a version that was never active writes them without recording them).
+ */
+function versionExportPaths(plugin: SvgPlugin, drawingPath: string, version: { id: string; name: string }): string[] {
+  const recorded = plugin.settings.frameExportManifest?.[exportManifestKey(drawingPath, version.id)] ?? [];
+  const suffix = versionFileSuffix(version.name);
+  const companions = (["svg", "png"] as const)
+    .map((ext) => normalizePath(getCompanionPath(drawingPath, ext, plugin.settings, suffix)))
+    .filter((p) => plugin.app.vault.getAbstractFileByPath(p) instanceof TFile);
+  return [...new Set([...recorded, ...companions])];
+}
+
+/**
+ * After version `version` of a drawing was renamed from `oldName`, rename its export files to the new suffix
+ * (`drawing-old.png` → `drawing-new.png`), so notes embedding them keep pointing at that version.
+ */
+export async function renameVersionExports(
+  plugin: SvgPlugin,
+  drawingPath: string,
+  version: { id: string; name: string },
+  oldName: string,
+): Promise<void> {
+  const stem = companionStem(plugin, drawingPath);
+  const oldStem = stem + versionFileSuffix(oldName);
+  const newStem = stem + versionFileSuffix(version.name);
+  if (oldStem === newStem) return;
+  const paths = versionExportPaths(plugin, drawingPath, { id: version.id, name: oldName });
+  if (!paths.length) return;
+  const next = await moveExports(plugin, paths, oldStem, newStem, "replace-target");
+  plugin.settings.frameExportManifest[exportManifestKey(drawingPath, version.id)] = next;
+  await plugin.saveSettings();
+}
+
+/** After version `version` of a drawing was deleted, delete its export files and forget them. */
+export async function removeVersionExports(
+  plugin: SvgPlugin,
+  drawingPath: string,
+  version: { id: string; name: string },
+): Promise<void> {
+  for (const path of versionExportPaths(plugin, drawingPath, version)) {
+    const f = plugin.app.vault.getAbstractFileByPath(path);
+    if (f instanceof TFile) await plugin.app.vault.delete(f);
+  }
+  const key = exportManifestKey(drawingPath, version.id);
+  if (!plugin.settings.frameExportManifest?.[key]) return;
+  delete plugin.settings.frameExportManifest[key];
   await plugin.saveSettings();
 }
 
@@ -317,10 +400,18 @@ async function handleDelete(plugin: SvgPlugin, file: TFile): Promise<void> {
 
   plugin.svgDrawingPaths.delete(file.path);
 
-  // Snapshot companion paths before any async delay
-  const companions = (["svg", "png"] as const).map((ext) =>
-    getCompanionPath(file.path, ext, plugin.settings),
-  );
+  // Snapshot companion paths before any async delay: the plain companions plus
+  // every recorded per-frame and per-version export.
+  const manifest = plugin.settings.frameExportManifest ?? {};
+  const keys = exportManifestKeysOf(manifest, file.path);
+  const companions = [
+    ...(["svg", "png"] as const).map((ext) => getCompanionPath(file.path, ext, plugin.settings)),
+    ...keys.flatMap((k) => manifest[k]),
+  ];
+  if (keys.length) {
+    for (const k of keys) delete manifest[k];
+    void plugin.saveSettings();
+  }
 
   // Short delay: let Obsidian finish closing any open views of the deleted file
   window.setTimeout(() => {

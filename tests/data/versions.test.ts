@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { addSnapshot, chooseVersionName, isExpiredSnapshot, manualSnapshots, nextVersionName, pruneExpiredSnapshots } from "../../src/data/versions";
+import {
+  activeSnapshot, addSnapshot, chooseVersionName, isExpiredSnapshot, manualSnapshots, nextVersionName,
+  pruneExpiredSnapshots, setActiveSnapshot, versionFileSuffix, versionNameError,
+} from "../../src/data/versions";
 import type { DrawingSnapshot } from "../../src/data/SvgData";
 
 const DAY = 86400000;
@@ -78,5 +81,52 @@ describe("chooseVersionName", () => {
   it("refuses a name already in use, which would replace that version", () => {
     const r = chooseVersionName("Draft", list);
     expect("error" in r && r.error).toMatch(/"Draft" already exists/);
+  });
+  it("refuses a name that would export to another version's file", () => {
+    const r = chooseVersionName("Version  1", list);
+    expect("error" in r && r.error).toMatch(/same file as version "Version 1"/);
+  });
+});
+
+describe("version export names", () => {
+  const list = [snap("Draft A", 1), snap("B", 0)];
+  it("suffixes a version's exports with its filename-safe name", () => {
+    expect(versionFileSuffix("Draft A")).toBe("-Draft-A");
+    expect(versionFileSuffix("a/b:c")).toBe("-abc");
+  });
+  it("refuses names with no filename-safe characters, taken names and colliding suffixes; a rename may keep its own", () => {
+    expect(versionNameError("???", list)).toMatch(/no characters/);
+    expect(versionNameError("B", list)).toMatch(/already exists/);
+    expect(versionNameError("Draft-A", list)).toMatch(/same file as version "Draft A"/);
+    expect(versionNameError("Draft-A", list, "Draft A")).toBeNull();
+    expect(versionNameError("b", list)).toMatch(/same file as version "B"/); // one file on case-insensitive disks
+    expect(versionNameError("C", list)).toBeNull();
+  });
+  it("addSnapshot refuses a new name that collides, but replaces a same-named version", () => {
+    expect(() => addSnapshot(list, "Draft-A", "<svg/>")).toThrow(/same file/);
+    expect(addSnapshot(list, "B", "<svg id='n'/>")).toHaveLength(2);
+  });
+});
+
+describe("active version", () => {
+  it("is at most one, and setting none clears it", () => {
+    const list = [snap("a", 2), snap("b", 1)];
+    const a = setActiveSnapshot(list, "a");
+    expect(activeSnapshot(a)?.name).toBe("a");
+    const b = setActiveSnapshot(a, "b");
+    expect(b.filter((s) => s.active).map((s) => s.name)).toEqual(["b"]);
+    expect(activeSnapshot(setActiveSnapshot(b, null))).toBeUndefined();
+    expect("active" in setActiveSnapshot(b, null)[1]).toBe(false);
+  });
+  it("survives a replace by name", () => {
+    const list = setActiveSnapshot([snap("a", 2)], "a");
+    expect(addSnapshot(list, "a", "<svg id='new'/>")[0].active).toBe(true);
+  });
+  it("never expires, and is not the automatic version a full pool drops", () => {
+    const old = { ...snap("old", 40, true), active: true };
+    expect(isExpiredSnapshot(old, 30)).toBe(false);
+    expect(pruneExpiredSnapshots([old], 30)).toEqual([old]);
+    const autos = [old, ...[1, 2, 3, 4].map((d) => snap(`a${d}`, d, true))];
+    expect(addSnapshot(autos, "new", "<svg/>", { auto: true }).map((s) => s.name)).toEqual(["old", "a1", "a2", "a3", "new"]);
   });
 });

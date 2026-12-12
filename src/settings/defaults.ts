@@ -117,7 +117,11 @@ export interface SvgPluginSettings {
   transparentBackground: boolean;
   /** Global default frame name to crop exports to. Empty = export the whole canvas. */
   exportFrame: string;
-  /** Per-frame companion files written for each drawing (keyed by drawing path), so stale ones can be deleted. */
+  /**
+   * Suffixed companion files (per-frame and per-version) written for each drawing, so stale ones can be deleted and a
+   * version's files can follow it on rename/delete. Keyed by drawing path, or `<path>::<version id>` for a version's
+   * files (see exportManifestKey).
+   */
   frameExportManifest: Record<string, string[]>;
   /** Per-folder overrides, applied before per-file frontmatter. */
   folderConfigs: FolderConfig[];

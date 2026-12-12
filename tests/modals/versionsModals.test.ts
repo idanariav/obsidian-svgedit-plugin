@@ -29,4 +29,9 @@ describe("versionDescription", () => {
     expect(versionDescription({ ...base, createdAt: ago(2), auto: true }, 30)).toBe("Saved 2d ago · automatic, expires in 28d");
     expect(versionDescription({ ...base, createdAt: ago(2), auto: true }, 0)).toBe("Saved 2d ago · automatic");
   });
+  it("marks the active version, which never expires", () => {
+    const base = { id: "x", name: "x", svg: "", active: true };
+    expect(versionDescription({ ...base, createdAt: ago(2) }, 30)).toBe("Active · Saved 2d ago");
+    expect(versionDescription({ ...base, createdAt: ago(2), auto: true }, 30)).toBe("Active · Saved 2d ago · automatic");
+  });
 });

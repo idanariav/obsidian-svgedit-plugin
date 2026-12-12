@@ -24,3 +24,16 @@ Left open:
   running. No editor command declares `params` yet, so it is covered by unit tests with fake commands only.
 - No LLM / CLI / MCP bridge yet; `plugin.editorCommands()` is the seam for one. Not planned until someone wants to attach an LLM.
 - Verified by unit tests against a fake editor only; the picker has not been driven inside Obsidian.
+
+## Version-named exports: places that still assume `drawing.png`
+
+Built 2026-12-12: with an active version (`DrawingSnapshot.active`) a drawing exports as `drawing-<version>.png`, recorded in
+`frameExportManifest` under `<path>::<version id>` so version rename/delete and drawing rename/delete carry the files
+(`renameVersionExports` / `removeVersionExports` in `src/fileSync.ts`). The embed click handler finds a version image's drawing
+through `drawingPathForExport`. Not yet version-aware, all small:
+- The import picker (`hasCompanionMd` / `drawingSourceFor` in `src/modals/vaultImage.ts`) only knows the sibling `<stem>.md`, so a
+  version image is offered and imported as a plain image instead of as its drawing. Fix: fall back to `drawingPathForExport`.
+- Layout picker thumbnails (`layoutLibrary.thumbnailFor`) look for the plain companion; a layout drawing with an active version
+  shows no thumbnail.
+- A one-off ExportModal frame export of a version (`drawing-<version>-<frame>.png`) isn't recorded, so a version rename/delete
+  leaves it behind (its whole-canvas one-off export is handled: `versionExportPaths` also checks the plain version companions).

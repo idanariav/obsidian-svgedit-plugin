@@ -298,7 +298,7 @@ export function registerCommands(plugin: SvgPlugin): void {
         const svgString = view.getExportSvgString();
         if (!svgString) return true;
         const effective = resolveEffectiveSettings(plugin.app, view.file, plugin.settings);
-        exportDrawing(plugin.app, view.file, svgString, plugin.settings, effective, { svg: true, png: false }, "#ffffff", () => plugin.saveSettings())
+        exportDrawing(plugin.app, view.file, svgString, plugin.settings, effective, { svg: true, png: false }, "#ffffff", () => plugin.saveSettings(), view.activeVersion())
           .then(() => new Notice("Exported SVG"))
           .catch((e: unknown) => new Notice(`Export failed: ${(e as Error).message}`));
       }
@@ -316,7 +316,7 @@ export function registerCommands(plugin: SvgPlugin): void {
         const svgString = view.getExportSvgString();
         if (!svgString) return true;
         const effective = resolveEffectiveSettings(plugin.app, view.file, plugin.settings);
-        exportDrawing(plugin.app, view.file, svgString, plugin.settings, effective, { svg: false, png: true }, view.getCanvasBgColor(), () => plugin.saveSettings())
+        exportDrawing(plugin.app, view.file, svgString, plugin.settings, effective, { svg: false, png: true }, view.getCanvasBgColor(), () => plugin.saveSettings(), view.activeVersion())
           .then(() => new Notice("Exported PNG"))
           .catch((e: unknown) => new Notice(`Export failed: ${(e as Error).message}`));
       }
@@ -347,7 +347,7 @@ export function registerCommands(plugin: SvgPlugin): void {
         exportDrawing(
           plugin.app, view.file, svgString, plugin.settings,
           { ...effective, exportFrame: "all-frames" }, formats,
-          view.getCanvasBgColor(), () => plugin.saveSettings(),
+          view.getCanvasBgColor(), () => plugin.saveSettings(), view.activeVersion(),
         )
           .then(() => new Notice(`Exported ${count} frame${count === 1 ? "" : "s"}`))
           .catch((e: unknown) => new Notice(`Export failed: ${(e as Error).message}`));

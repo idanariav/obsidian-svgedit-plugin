@@ -12,14 +12,15 @@ import type { EditorHostApi } from "../../svgedit-dist/hostApi";
 import { createSvgeditLogSink } from "../debug/svgeditLogSink";
 import type SvgPlugin from "../main";
 import { extractSvg, replaceSvg, reconcileLinkedFiles, getCanvasBg, setCanvasBg, getDrawingVersion, setDrawingVersion, encodeGradientBg, decodeGradientBg, parseGradientElement, isEmptyDrawing, namespaceSvgIds, extractSnapshots, replaceSnapshots, genSnapshotId, type DrawingSnapshot } from "../data/SvgData";
-import { manualSnapshots, pruneExpiredSnapshots } from "../data/versions";
+import { manualSnapshots, pruneExpiredSnapshots, activeSnapshot, setActiveSnapshot, versionNameError } from "../data/versions";
+import { renameVersionExports, removeVersionExports } from "../fileSync";
 import { runMigrations } from "../data/migrations";
 import { refreshLockedEmbeds } from "../data/lockedEmbeds";
 import { putBackup, getBackup, deleteBackup } from "../data/drawingBackup";
 import { RestoreBackupModal } from "../modals/RestoreBackupModal";
 import { VersionsModal } from "../modals/VersionsModal";
 import { VIEW_TYPE_SVG, EMPTY_SVG, MAX_DRAWING_SNAPSHOTS } from "../constants";
-import { autoExport } from "../export/exporter";
+import { autoExport, type ExportVersion } from "../export/exporter";
 import { resolveEffectiveSettings } from "../data/frontmatter";
 import type {
   UserShapeStore,
@@ -808,6 +809,7 @@ export class SvgView extends TextFileView {
         effective,
         this.getCanvasBgColor(),
         () => this.plugin.saveSettings(),
+        this.activeVersion(),
       );
       this.companionStale = false;
     } catch (e) {
@@ -989,6 +991,12 @@ export class SvgView extends TextFileView {
     return this.snapshots;
   }
 
+  /** The version the live canvas belongs to (last restored or saved as): exports carry its name. */
+  activeVersion(): ExportVersion | undefined {
+    const active = activeSnapshot(this.snapshots);
+    return active ? { id: active.id, name: active.name } : undefined;
+  }
+
   /** The live canvas in the same form a snapshot stores it (canvas background
    *  stamped on the root), so it can be shown next to saved versions. */
   currentSvg(): string | null {
@@ -996,22 +1004,32 @@ export class SvgView extends TextFileView {
     return this.stampCanvasBg(this.svgEditor.svgCanvas.getSvgString());
   }
 
-  /** Save the live canvas as a new snapshot. Callers (VersionsModal) are
+  /** Make version `id` the active one (null: none), so the next export lands on its files. */
+  private activate(id: string | null): void {
+    this.snapshots = setActiveSnapshot(this.snapshots, id);
+    this.log("version-active", { version: activeSnapshot(this.snapshots)?.name ?? null });
+  }
+
+  /** Save the live canvas as a new snapshot, which becomes the active version. Callers (VersionsModal) are
    *  responsible for only offering this action under MAX_DRAWING_SNAPSHOTS —
-   *  at capacity, replaceSnapshot() is the way to save new content. */
+   *  at capacity, replaceSnapshot() is the way to save new content. Throws on a name versionNameError refuses. */
   async saveSnapshot(name: string): Promise<void> {
     if (!this.svgEditor || manualSnapshots(this.snapshots).length >= MAX_DRAWING_SNAPSHOTS) return;
+    const error = versionNameError(name, this.snapshots);
+    if (error) throw new Error(error);
     const svg = this.stampCanvasBg(this.svgEditor.svgCanvas.getSvgString());
+    const id = genSnapshotId();
     this.snapshots = [
       ...this.snapshots,
-      { id: genSnapshotId(), name, createdAt: new Date().toISOString(), svg },
+      { id, name, createdAt: new Date().toISOString(), svg },
     ];
+    this.activate(id);
     this.setDirty(true);
     await this.save();
   }
 
   /** Overwrite an existing snapshot's content with the live canvas, keeping
-   *  its id and name. The "at capacity" path for saving new content. */
+   *  its id and name; it becomes the active version. The "at capacity" path for saving new content. */
   async replaceSnapshot(id: string): Promise<void> {
     if (!this.svgEditor) return;
     const svg = this.stampCanvasBg(this.svgEditor.svgCanvas.getSvgString());
@@ -1020,35 +1038,45 @@ export class SvgView extends TextFileView {
     this.snapshots = this.snapshots.map((s, i) =>
       i === idx ? { ...s, svg, createdAt: new Date().toISOString() } : s,
     );
+    this.activate(id);
     this.setDirty(true);
     await this.save();
   }
 
+  /** Rename a version and its export files (links to them follow). Throws on a name versionNameError refuses. */
   async renameSnapshot(id: string, name: string): Promise<void> {
-    const idx = this.snapshots.findIndex((s) => s.id === id);
-    if (idx === -1) return;
-    this.snapshots = this.snapshots.map((s, i) => (i === idx ? { ...s, name } : s));
+    const target = this.snapshots.find((s) => s.id === id);
+    if (!target || target.name === name) return;
+    const error = versionNameError(name, this.snapshots, id);
+    if (error) throw new Error(error);
+    this.snapshots = this.snapshots.map((s) => (s.id === id ? { ...s, name } : s));
     this.setDirty(true);
     await this.save();
+    if (this.file) await renameVersionExports(this.plugin, this.file.path, { id, name }, target.name);
   }
 
+  /** Delete a version and its export files. Deleting the active one leaves none active: exports go back to the
+   *  plain `drawing.png`. */
   async deleteSnapshot(id: string): Promise<void> {
-    if (!this.snapshots.some((s) => s.id === id)) return;
+    const target = this.snapshots.find((s) => s.id === id);
+    if (!target) return;
     this.snapshots = this.snapshots.filter((s) => s.id !== id);
     this.setDirty(true);
     await this.save();
+    if (this.file) await removeVersionExports(this.plugin, this.file.path, target);
   }
 
   /** Load a saved snapshot's SVG into the live canvas, replacing the current
-   *  drawing content — non-destructive: the snapshot list is untouched, so
+   *  drawing content, and make it the active version — non-destructive: the saved snapshots are untouched, so
    *  the user can switch back and forth freely. Flushes any in-progress edits
    *  to disk first (same "persist before switching away" pattern
    *  switchToMarkdown() uses) so restoring can't silently discard work that
-   *  was never itself saved as a snapshot. */
+   *  was never itself saved as a snapshot; that save also exports them under the version being left. */
   async restoreSnapshot(id: string): Promise<void> {
     const target = this.snapshots.find((s) => s.id === id);
     if (!target || !this.svgEditor) return;
     await this.save();
+    this.activate(id);
     const { svg: raw, bg } = this.stripBookkeeping(target.svg);
     const embedded = await refreshLockedEmbeds(this.app, raw, this.file?.path ?? "");
     const svg = namespaceSvgIds(embedded, this.file?.path ?? "");

@@ -7,6 +7,7 @@ import {
 import { isSvgDrawingFile } from "../data/frontmatter";
 import { extractSvg, getCanvasBg, decodeGradientBg, bakeGradientIntoSvg } from "../data/SvgData";
 import { listFrames, prepareSvgForExport } from "../export/frames";
+import { drawingPathForExport } from "../export/exporter";
 import type { SvgPluginSettings } from "../settings/defaults";
 
 /**
@@ -69,7 +70,7 @@ export async function markdownPostProcessor(
     }
 
     if (!/\.(png|svg)$/i.test(src)) continue;
-    const sourceMd = findSourceMd(app, src, ctx.sourcePath);
+    const sourceMd = findSourceMd(app, src, ctx.sourcePath, settings);
     if (!sourceMd) continue;
     bindOpenSource(embed, app, sourceMd);
   }
@@ -259,7 +260,7 @@ function bindOpenSource(embed: HTMLElement, app: App, sourceMd: TFile): void {
   });
 }
 
-function findSourceMd(app: App, imageSrc: string, sourcePath: string): TFile | null {
+function findSourceMd(app: App, imageSrc: string, sourcePath: string, settings: SvgPluginSettings): TFile | null {
   const mdPath = normalizePath(
     imageSrc.replace(/\.(png|svg)$/i, ".md"),
   );
@@ -279,6 +280,10 @@ function findSourceMd(app: App, imageSrc: string, sourcePath: string): TFile | n
     if (candidate2 instanceof TFile && isSvgDrawingFile(app, candidate2)) {
       return candidate2;
     }
+    // A version or frame export (`drawing-<version>.png`) has no sibling note; its drawing is on record.
+    const drawingPath = drawingPathForExport(settings.frameExportManifest ?? {}, resolved.path);
+    const drawing = drawingPath ? app.vault.getAbstractFileByPath(drawingPath) : null;
+    if (drawing instanceof TFile && isSvgDrawingFile(app, drawing)) return drawing;
   }
 
   return null;

@@ -73,6 +73,37 @@ describe("exportDrawing — per-frame files", () => {
   });
 });
 
+describe("exportDrawing — active version", () => {
+  it("suffixes every file with the version and leaves the other version's files alone", async () => {
+    const { files, app, settings, file, effective } = setup();
+    const a = { id: "va", name: "Draft A" };
+    const b = { id: "vb", name: "B" };
+    const run = (version: { id: string; name: string }, spec = "") =>
+      exportDrawing(app, file, svg("F"), settings, effective(spec), { svg: true, png: true }, "#fff", async () => {}, version);
+
+    await run(a);
+    await run(b, "all-frames-inc-canvas");
+    expect([...files.keys()].sort()).toEqual([
+      "d/board-B-F.png", "d/board-B-F.svg", "d/board-B.png", "d/board-B.svg",
+      "d/board-Draft-A.png", "d/board-Draft-A.svg",
+    ]);
+    expect(settings.frameExportManifest).toEqual({
+      "d/board.md::va": ["d/board-Draft-A.svg", "d/board-Draft-A.png"],
+      "d/board.md::vb": ["d/board-B-F.svg", "d/board-B-F.png", "d/board-B.svg", "d/board-B.png"],
+    });
+
+    await run(b); // b's frame files go stale; a's files are untouched
+    expect(files.has("d/board-B-F.svg")).toBe(false);
+    expect(files.has("d/board-Draft-A.svg")).toBe(true);
+  });
+
+  it("exports the plain companion when no version is active", async () => {
+    const { files, app, settings, file, effective } = setup();
+    await exportDrawing(app, file, svg(), settings, effective(""), { svg: true, png: false });
+    expect([...files.keys()]).toEqual(["d/board.svg"]);
+  });
+});
+
 describe("exportDrawing — fonts", () => {
   it("embeds the vault fonts the drawing's text uses, so exports outside the editor keep them", async () => {
     const { files, app, settings, file, effective } = setup();
@@ -83,5 +114,15 @@ describe("exportDrawing — fonts", () => {
     const out = files.get("d/board.svg") as string;
     expect(out).toContain('@font-face{font-family:"Architects Daughter";src:url(data:font/woff2;base64,AQID)');
     expect(out).not.toContain("Unused");
+  });
+});
+
+describe("drawingPathForExport", () => {
+  it("finds the drawing a recorded version or frame export belongs to", async () => {
+    const { drawingPathForExport } = await import("../../src/export/exporter");
+    const manifest = { "d/board.md": ["d/board-F.png"], "d/board.md::va": ["d/board-A.png"] };
+    expect(drawingPathForExport(manifest, "d/board-A.png")).toBe("d/board.md");
+    expect(drawingPathForExport(manifest, "d/board-F.png")).toBe("d/board.md");
+    expect(drawingPathForExport(manifest, "d/other.png")).toBeNull();
   });
 });

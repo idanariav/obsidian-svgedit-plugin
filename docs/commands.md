@@ -156,6 +156,21 @@ a "final" version. Also reachable via the history-icon button in the drawing's t
 Restoring a version doesn't delete anything — you can switch back and forth between
 saved versions as many times as you like.
 
+**Exports follow the active version.** The version you last restored, saved or replaced is
+the drawing's **active** version (marked "Active" in the list). While one is active, the
+drawing's exported images carry its name: with versions "a" and "b", working on "a" writes
+`drawing-a.png` and working on "b" writes `drawing-b.png`, so switching never overwrites the
+other version's image, and a note can embed each one. Frame exports are named the same way
+(`drawing-a-<frame>.png`). A drawing with no active version, such as one never saved as a
+version, keeps the plain `drawing.png`. Edits on the canvas only update the image; the saved
+version itself changes only with **Replace with current**.
+
+The images follow their version: **Rename** renames them (and the links to them), and
+**Delete** deletes them; once the active version is deleted, exports go back to
+`drawing.png`. Because each version's name becomes part of a file name, two versions can't
+have names that would give the same file (such as "Draft A" and "draft-a"). The active
+version never expires, even an automatic one.
+
 Scripts can also save **automatic** versions (see the [scripting API](api.md)), such as a
 backup taken before a script rewrites the drawing. They're marked "automatic" in the list,
 don't take one of your 5 slots (they have 5 of their own, and a new one replaces the

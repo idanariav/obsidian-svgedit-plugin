@@ -20,3 +20,15 @@ export function uniqueVaultPath(
     if (!exists(numbered)) return numbered;
   }
 }
+
+/**
+ * Turn a name into a filename-safe path suffix ("Hero shot" → "-Hero-shot"), or "" when nothing filename-safe is left.
+ * Frame exports and version exports are told apart from the drawing's own companion by this suffix.
+ */
+export function fileNameSuffix(name: string): string {
+  const slug = name
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, "")
+    .replace(/\s+/g, "-");
+  return slug ? `-${slug}` : "";
+}

@@ -5,6 +5,7 @@ import { decodeGradientBg, bakeGradientIntoSvg } from "../data/SvgData";
 import { bakeExternalEmbedsForExport } from "../data/lockedEmbeds";
 import { listFonts } from "../data/fontVault";
 import { embedFonts } from "./fonts";
+import { fileNameSuffix } from "../data/uniqueName";
 import type { SvgPluginSettings, EffectiveDrawingSettings } from "../settings/defaults";
 
 /**
@@ -45,11 +46,7 @@ export function getCompanionPath(
  * that auto-export-on-save never overwrites.
  */
 export function frameFileSuffix(frameName: string): string {
-  const slug = frameName
-    .trim()
-    .replace(/[\\/:*?"<>|]+/g, "")
-    .replace(/\s+/g, "-");
-  return slug ? `-${slug}` : "";
+  return fileNameSuffix(frameName);
 }
 
 /**
@@ -110,13 +107,44 @@ export interface ExportFormats {
   png: boolean;
 }
 
+/** The drawing's active version (see DrawingSnapshot.active): its exports carry its name as a suffix. */
+export interface ExportVersion {
+  id: string;
+  name: string;
+}
+
+/**
+ * The `frameExportManifest` key a drawing's export files are recorded under: its path, or for the files of one of its
+ * versions, its path plus the version id (`<path>::<id>`; `:` can't be in a vault file name). The version id, not its
+ * name, so a rename keeps the record.
+ */
+export function exportManifestKey(drawingPath: string, versionId?: string): string {
+  return versionId ? `${drawingPath}::${versionId}` : drawingPath;
+}
+
+/** The manifest keys of a drawing: its own and each of its versions'. */
+export function exportManifestKeysOf(manifest: Record<string, string[]>, drawingPath: string): string[] {
+  return Object.keys(manifest).filter((k) => k === drawingPath || k.startsWith(`${drawingPath}::`));
+}
+
+/** The drawing whose recorded export `exportPath` is (a version or frame image), or null. */
+export function drawingPathForExport(manifest: Record<string, string[]>, exportPath: string): string | null {
+  for (const [key, paths] of Object.entries(manifest)) {
+    if (paths.includes(exportPath)) return key.split("::")[0];
+  }
+  return null;
+}
+
 /**
  * Export the drawing in the given formats, honouring the file's resolved
- * `exportFrame` (whole canvas, one frame, a list, or all frames).
+ * `exportFrame` (whole canvas, one frame, a list, or all frames). With an active
+ * `version`, every file carries its suffix (`drawing-<version>.png`,
+ * `drawing-<version>-<frame>.png`), so another version's exports are never overwritten.
  *
- * Suffixed per-frame files are recorded in `settings.frameExportManifest`; any
- * recorded file no longer produced (frame deleted/renamed, or the mode switched
- * back) is deleted. Only recorded files are ever removed, never by name pattern.
+ * Suffixed files are recorded in `settings.frameExportManifest` (per version, see
+ * exportManifestKey); any file recorded for this version and no longer produced (frame
+ * deleted/renamed, or the mode switched back) is deleted. Only recorded files are
+ * ever removed, never by name pattern.
  */
 export async function exportDrawing(
   app: App,
@@ -127,8 +155,11 @@ export async function exportDrawing(
   formats: ExportFormats,
   bgColor = "#ffffff",
   saveSettings: () => Promise<void> = async () => {},
+  version?: ExportVersion,
 ): Promise<void> {
-  const jobs = resolveExportJobs(effective.exportFrame, listFrames(svgString), frameFileSuffix);
+  const versionSuffix = version ? frameFileSuffix(version.name) : "";
+  const jobs = resolveExportJobs(effective.exportFrame, listFrames(svgString), frameFileSuffix)
+    .map((job) => ({ ...job, suffix: versionSuffix + job.suffix }));
   const tasks: Promise<void>[] = [];
   const written: string[] = [];
   for (const job of jobs) {
@@ -142,20 +173,20 @@ export async function exportDrawing(
     }
   }
   await Promise.all(tasks);
-  await removeStaleFrameExports(app, file, settings, written, formats, saveSettings);
+  await removeStaleFrameExports(app, exportManifestKey(file.path, version?.id), settings, written, formats, saveSettings);
 }
 
-/** Delete recorded per-frame files (of the exported formats) not in `written`, then update the manifest. */
+/** Delete files recorded under `key` (of the exported formats) not in `written`, then update the manifest. */
 async function removeStaleFrameExports(
   app: App,
-  file: TFile,
+  key: string,
   settings: SvgPluginSettings,
   written: string[],
   formats: ExportFormats,
   saveSettings: () => Promise<void>,
 ): Promise<void> {
   const manifest = settings.frameExportManifest;
-  const previous = manifest[file.path] ?? [];
+  const previous = manifest[key] ?? [];
   // A partial run (e.g. SVG-only quick export) must not touch the other format's files.
   const covered = (p: string) => (p.endsWith(".svg") ? formats.svg : formats.png);
   const stale = previous.filter((p) => covered(p) && !written.includes(p));
@@ -168,8 +199,8 @@ async function removeStaleFrameExports(
   }
   const next = [...new Set([...previous.filter((p) => !stale.includes(p)), ...written])];
   if (JSON.stringify(next) === JSON.stringify(previous)) return;
-  if (next.length) manifest[file.path] = next;
-  else delete manifest[file.path];
+  if (next.length) manifest[key] = next;
+  else delete manifest[key];
   await saveSettings();
 }
 
@@ -181,10 +212,11 @@ export async function autoExport(
   effective: EffectiveDrawingSettings,
   bgColor = "#ffffff",
   saveSettings: () => Promise<void> = async () => {},
+  version?: ExportVersion,
 ): Promise<void> {
   await exportDrawing(
     app, file, svgString, settings, effective,
     { svg: effective.autoExportSvg, png: effective.autoExportPng },
-    bgColor, saveSettings,
+    bgColor, saveSettings, version,
   );
 }

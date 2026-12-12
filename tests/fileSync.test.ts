@@ -12,7 +12,7 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { TFile } from "obsidian";
-import { registerFileSyncHandlers, DRAWING_LINK_FLUSH_DELAY_MS } from "../src/fileSync";
+import { registerFileSyncHandlers, DRAWING_LINK_FLUSH_DELAY_MS, renameVersionExports, removeVersionExports } from "../src/fileSync";
 import { replaceSvg, reconcileLinkedFiles, extractSvg } from "../src/data/SvgData";
 
 function makeFakePlugin(keepInSync: boolean, leaves: unknown[]) {
@@ -260,5 +260,108 @@ describe("fileSync: rename carries per-frame exports along", () => {
         "Scaffolding/Visuals/motifs/Boat (motif)-boat_small.svg",
       ],
     });
+  });
+});
+
+describe("fileSync: a version's exports follow the version", () => {
+  function versionPlugin(paths: string[], manifest: Record<string, string[]>) {
+    const existing = new Map(paths.map((p) => [p, tfile(p)]));
+    const renamed: [string, string][] = [];
+    const deleted: string[] = [];
+    const vaultHandlers: Record<string, (...args: unknown[]) => unknown> = {};
+    const plugin = {
+      settings: {
+        keepInSync: true,
+        userShapes: { categories: [], shapes: {} },
+        exportFolderMappings: [{ sourceFolder: "Draw", exportFolder: "Img" }],
+        frameExportManifest: manifest,
+      },
+      svgDrawingPaths: new Set<string>(["Draw/board.md"]),
+      registerEvent: vi.fn(),
+      saveSettings: vi.fn(async () => {}),
+      reloadUserDataInAllViews: vi.fn(),
+      app: {
+        metadataCache: {
+          on: vi.fn(() => ({})),
+          getFileCache: vi.fn(() => ({ frontmatter: { "sketch-editor-plugin": "parsed" } })),
+          fileToLinktext: vi.fn((f: TFile) => f.basename),
+        },
+        vault: {
+          on: vi.fn((event: string, cb: (...args: unknown[]) => unknown) => {
+            vaultHandlers[event] = cb;
+            return {};
+          }),
+          getAbstractFileByPath: vi.fn((p: string) => existing.get(p) ?? null),
+          delete: vi.fn(async (f: TFile) => {
+            deleted.push(f.path);
+            existing.delete(f.path);
+          }),
+        },
+        fileManager: {
+          renameFile: vi.fn(async (f: TFile, to: string) => {
+            renamed.push([f.path, to]);
+            existing.delete(f.path);
+            existing.set(to, tfile(to));
+          }),
+        },
+        workspace: { getLeavesOfType: vi.fn(() => []) },
+      },
+    };
+    return { plugin, existing, renamed, deleted, vaultHandlers };
+  }
+
+  it("renaming a version renames its recorded and plain exports through the file manager", async () => {
+    const env = versionPlugin(
+      ["Img/board-A.png", "Img/board-A-hero.svg", "Img/board.png", "Img/board-AB.png"],
+      { "Draw/board.md::v1": ["Img/board-A.png", "Img/board-A-hero.svg"] },
+    );
+    await renameVersionExports(env.plugin as never, "Draw/board.md", { id: "v1", name: "Final" }, "A");
+    expect(env.renamed).toEqual([
+      ["Img/board-A.png", "Img/board-Final.png"],
+      ["Img/board-A-hero.svg", "Img/board-Final-hero.svg"],
+    ]);
+    expect(env.plugin.settings.frameExportManifest).toEqual({
+      "Draw/board.md::v1": ["Img/board-Final.png", "Img/board-Final-hero.svg"],
+    });
+    expect(env.existing.has("Img/board.png") && env.existing.has("Img/board-AB.png")).toBe(true);
+  });
+
+  it("deleting a version deletes its exports, not the drawing's or another version's", async () => {
+    const env = versionPlugin(
+      ["Img/board-A.png", "Img/board-A.svg", "Img/board-B.png", "Img/board.png"],
+      { "Draw/board.md::v1": ["Img/board-A.png"], "Draw/board.md::v2": ["Img/board-B.png"] },
+    );
+    await removeVersionExports(env.plugin as never, "Draw/board.md", { id: "v1", name: "A" });
+    expect(env.deleted.sort()).toEqual(["Img/board-A.png", "Img/board-A.svg"]);
+    expect(env.plugin.settings.frameExportManifest).toEqual({ "Draw/board.md::v2": ["Img/board-B.png"] });
+  });
+
+  it("renaming the drawing carries every version's exports and re-keys them", async () => {
+    const env = versionPlugin(
+      ["Img/board-A.png", "Img/board-F.svg"],
+      { "Draw/board.md": ["Img/board-F.svg"], "Draw/board.md::v1": ["Img/board-A.png"], "Draw/boards.md::v9": ["Img/boards-X.png"] },
+    );
+    registerFileSyncHandlers(env.plugin as never);
+    env.vaultHandlers["rename"](tfile("Draw/plan.md"), "Draw/board.md");
+    await vi.waitFor(() => expect(env.plugin.settings.frameExportManifest["Draw/plan.md::v1"]).toBeDefined());
+    expect(env.plugin.settings.frameExportManifest).toEqual({
+      "Draw/plan.md": ["Img/plan-F.svg"],
+      "Draw/plan.md::v1": ["Img/plan-A.png"],
+      "Draw/boards.md::v9": ["Img/boards-X.png"],
+    });
+  });
+
+  it("deleting the drawing deletes every version's recorded exports", async () => {
+    vi.useFakeTimers();
+    try {
+      const env = versionPlugin(["Img/board.png", "Img/board-A.png"], { "Draw/board.md::v1": ["Img/board-A.png"] });
+      registerFileSyncHandlers(env.plugin as never);
+      env.vaultHandlers["delete"](tfile("Draw/board.md"));
+      await vi.advanceTimersByTimeAsync(600);
+      expect(env.deleted.sort()).toEqual(["Img/board-A.png", "Img/board.png"]);
+      expect(env.plugin.settings.frameExportManifest).toEqual({});
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
