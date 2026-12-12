@@ -201,3 +201,11 @@ wins**. Drawings that match no mapping export next to themselves as usual.
   longer backed by the model — useful for the same kind of hard-to-reproduce
   visual bug. Toggling this setting updates any already-open drawing
   immediately, no reopen needed.
+
+### Keep debug log entries for (days)
+
+- **Values:** a whole number of days (default **7**); **0** keeps every entry
+- Entries older than this are removed from the debug log when the plugin loads
+  and every hour while it is logging, so a log left on for weeks stays short
+  and the moments around a bug are easy to find. The log is also capped in size
+  (about 500,000 characters), whatever this is set to.

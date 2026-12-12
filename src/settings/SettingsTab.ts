@@ -606,6 +606,22 @@ export class SvgSettingsTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("Keep debug log entries for (days)")
+      .setDesc(
+        "Entries older than this are removed from the log when the plugin loads and every hour while logging, so a log left on stays short. 0 keeps them (the log is still capped in size).",
+      )
+      .addText((t) =>
+        t
+          .setValue(String(this.plugin.settings.debugLogKeepDays))
+          .onChange(async (v) => {
+            const days = Number(v);
+            if (!Number.isFinite(days) || days < 0) return;
+            this.plugin.settings.debugLogKeepDays = Math.floor(days);
+            await this.plugin.saveSettings();
+          }),
+      );
+
+    new Setting(containerEl)
       .setName("Debug log")
       .setDesc(
         "Copy the collected log so it can be attached to a bug report, or clear "

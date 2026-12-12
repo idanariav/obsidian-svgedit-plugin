@@ -67,7 +67,9 @@ export default class SvgPlugin extends Plugin {
       this.app,
       `${this.manifest.dir}/debug.log`,
       () => this.settings.debugLogging,
+      () => this.settings.debugLogKeepDays,
     );
+    void this.debugLog.prune();
 
     // Register custom view
     this.registerView(

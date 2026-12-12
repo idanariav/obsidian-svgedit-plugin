@@ -210,6 +210,10 @@ export interface SvgPluginSettings {
    *  state that used to render in a separate on-canvas overlay now lands as
    *  "debug-snapshot" lines in this same log. */
   debugLogging: boolean;
+  /** Debug log entries older than this many days are dropped (on load and
+   *  hourly while logging), so a log left on stays short. 0 = keep them; the
+   *  log's size cap still applies. */
+  debugLogKeepDays: number;
   /** Frontmatter field added to the note by "New drawing for this file",
    *  containing a list of links to its drawings (a note can have more than
    *  one). Empty = don't add a link. */
@@ -257,4 +261,5 @@ export const DEFAULT_SETTINGS: SvgPluginSettings = {
   newDrawingLinkField: "",
   noteDrawingsField: "",
   debugLogging: false,
+  debugLogKeepDays: 7,
 };
