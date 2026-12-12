@@ -53170,7 +53170,9 @@ const GD = me({
       return -1;
     }, v = (B, q) => {
       const Y = document.createElementNS("http://www.w3.org/2000/svg", "path"), V = t.getZoom();
-      Y.setAttribute("d", `M ${B},${q}`), Y.setAttribute("fill", "none"), Y.setAttribute("stroke", t.getColor("stroke") || "#000"), Y.setAttribute("stroke-width", String(t.getStrokeWidth() || 1)), Y.setAttribute("stroke-dasharray", `${6 / V},${3 / V}`), Y.setAttribute("opacity", "0.75"), Y.setAttribute("pointer-events", "none"), Y.setAttribute("id", "curvature_preview"), Y.setAttribute("data-se-ephemeral", ""), g().appendChild(Y), a = Y;
+      Y.setAttribute("d", `M ${B},${q}`), Y.setAttribute("fill", "none");
+      const D = t.getColor("stroke"), z = !D || D === "none";
+      Y.setAttribute("stroke", z ? "#000" : D), Y.setAttribute("stroke-width", String(z ? 1 / V : t.getStrokeWidth() || 1)), Y.setAttribute("stroke-dasharray", `${6 / V},${3 / V}`), Y.setAttribute("opacity", "0.75"), Y.setAttribute("pointer-events", "none"), Y.setAttribute("id", "curvature_preview"), Y.setAttribute("data-se-ephemeral", ""), g().appendChild(Y), a = Y;
     }, _ = (B, q) => {
       a && a.setAttribute("d", J5(o, B, q));
     }, A = () => {
@@ -61699,9 +61701,12 @@ class bX {
     };
     this.raf = typeof requestAnimationFrame == "function" ? requestAnimationFrame(t) : setTimeout(t, 0);
   }
-  /** The layer rows were rebuilt: list the objects again. */
+  /**
+   * The layer rows were rebuilt: list the objects again.
+   * @returns why the rows were not redrawn, as `refresh` gives it
+   */
   invalidate() {
-    this.sig = "", this.dirty = !0, this.refresh();
+    return this.sig = "", this.dirty = !0, this.refresh();
   }
   uid(t) {
     let n = this.ids.get(t);
@@ -61719,11 +61724,17 @@ class bX {
     const n = t?.querySelector("td.layername")?.textContent;
     return n ? this.canvas.getCurrentDrawing().getLayerByName(n) : null;
   }
-  /** Bring the object rows up to date with the drawing. */
+  /**
+   * Bring the object rows up to date with the drawing.
+   * @returns why it left the rows as they were, or null when they are current
+   */
   refresh() {
-    if (this.drag || this.table?.querySelector(".objrename")) return;
+    if (this.drag) return "drag";
+    if (this.table?.querySelector(".objrename")) return "rename";
     const t = this.table;
-    if (!t || !this.dirty || t.offsetParent === null) return;
+    if (!t) return "no-table";
+    if (!this.dirty) return null;
+    if (t.offsetParent === null) return "hidden";
     this.dirty = !1;
     const n = {
       isExpanded: (i) => this.expanded.get(i) === !0,
@@ -61748,7 +61759,7 @@ class bX {
       const i = this.canvas.objectHighlight.current();
       i && !this.rowOf(i) && this.highlight(null);
     }
-    this.markSelection();
+    return this.markSelection(), null;
   }
   /** @returns the object rows, top first */
   objectTrs() {
@@ -61921,7 +61932,29 @@ class bX {
     }
   }
   setOpen(t, n) {
-    this.expanded.set(t, n), this.canvas.logDebugEvent?.("layer-tree", { action: n ? "expand" : "collapse", target: this.debugName(t) }), this.invalidate();
+    this.expanded.set(t, n);
+    const s = this.invalidate();
+    this.canvas.logDebugEvent?.("layer-tree", { action: n ? "expand" : "collapse", target: this.debugName(t), shown: this.shownState(t), ...s ? { skipped: s } : {} });
+  }
+  /**
+   * What the panel shows for a layer or group, for the debug log: whether its row is drawn open, how many rows are
+   * listed under it and whether its row is in the panel's visible area.
+   */
+  shownState(t) {
+    const n = this.canvas.isLayer(t), s = n ? this.layerRows().find((c) => this.layerOf(c) === t) : this.rowOf(t);
+    if (!s) return null;
+    const r = n ? -1 : s._depth;
+    let i = 0;
+    for (let c = s.nextElementSibling; c && !c.classList.contains("layer") && !((c._depth ?? -1) <= r); c = c.nextElementSibling)
+      i++;
+    let o = s.parentElement;
+    for (; o && o.scrollHeight <= o.clientHeight; ) o = o.parentElement;
+    const a = s.getBoundingClientRect(), l = o?.getBoundingClientRect();
+    return {
+      open: n ? !!s.querySelector("td.layertoggle.open") : s.getAttribute("aria-expanded") === "true",
+      rows: i,
+      onScreen: !l || a.bottom > l.top && a.top < l.bottom
+    };
   }
   /** A layer by its name, anything else as `tag#id`, for the debug log. */
   debugName(t) {
