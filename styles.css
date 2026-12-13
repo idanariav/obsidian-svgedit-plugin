@@ -271,3 +271,54 @@
     flex-direction: column;
   }
 }
+
+/* ── svgedit fork.39: the View menu button and the action bar ──────────────
+   More plain <button>s in the editor's light DOM. Obsidian's button rule would
+   give them its background, shadow, height and padding; re-assert svgedit.css. */
+.svg-plugin-editor-container #view_menu_button {
+  height: 36px !important;
+  padding: 0 10px !important;
+  border: 1px solid var(--group-border) !important;
+  border-radius: 10px !important;
+  background: var(--group-bg) !important;
+  box-shadow: none !important;
+  color: var(--fg) !important;
+  font: 600 12.5px var(--ui-font) !important;
+}
+.svg-plugin-editor-container #view_menu_button:hover {
+  background: var(--icon-hover-bg) !important;
+}
+.svg-plugin-editor-container #view_menu.open #view_menu_button {
+  color: var(--accent) !important;
+  border-color: var(--accent-border) !important;
+}
+.svg-plugin-editor-container .action_bar button {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--fg) !important;
+}
+.svg-plugin-editor-container .action_bar .ab-item,
+.svg-plugin-editor-container .action_bar .ab-more {
+  height: 30px !important;
+  padding: 0 10px 0 8px !important;
+  border-radius: 7px !important;
+  font: 500 12px var(--ui-font) !important;
+}
+.svg-plugin-editor-container .action_bar .ab-item.ab-fav { padding: 0 7px !important; }
+.svg-plugin-editor-container .action_bar .ab-more { padding: 0 8px !important; color: var(--muted) !important; font-size: 16px !important; }
+.svg-plugin-editor-container .svg_editor.ui-tablet .action_bar .ab-item,
+.svg-plugin-editor-container .svg_editor.ui-tablet .action_bar .ab-more { height: 44px !important; }
+.svg-plugin-editor-container .action_bar .ab-menu-item {
+  height: auto !important;
+  padding: 6px 8px !important;
+  border-radius: 6px !important;
+  font: 400 12px var(--ui-font) !important;
+}
+.svg-plugin-editor-container .action_bar .ab-item:hover,
+.svg-plugin-editor-container .action_bar .ab-more:hover,
+.svg-plugin-editor-container .action_bar .ab-more[aria-expanded="true"],
+.svg-plugin-editor-container .action_bar .ab-menu-item:hover {
+  background: var(--icon-hover-bg) !important;
+  color: var(--icon-hover) !important;
+}
