@@ -112,6 +112,46 @@
   color: var(--accent) !important;
 }
 
+/* The same for the editor's other flat <button>s: the effect sections' disclosure
+   headers (Drop Shadow; Glow's Outer glow, Inner glow, Feather), the "?" docs
+   buttons beside section headers and the feature hint's close. Obsidian's button
+   rule gave them a solid background, a fixed height and padding that clipped
+   their text. */
+.svg-plugin-editor-container .fx_disclosure,
+.svg-plugin-editor-container .section_help,
+.svg-plugin-editor-container .feature_hint_close {
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--muted) !important;
+  padding: 0 !important;
+}
+.svg-plugin-editor-container .fx_disclosure {
+  height: auto !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  white-space: nowrap;
+}
+.svg-plugin-editor-container .sidepanel_section_label.fx_disclosure {
+  font: 700 11px var(--ui-font) !important;
+}
+.svg-plugin-editor-container .glow_group_label.fx_disclosure {
+  font: 600 12px var(--ui-font) !important;
+}
+.svg-plugin-editor-container .section_help {
+  width: 16px !important;
+  height: 16px !important;
+  border: 1px solid var(--chrome-border) !important;
+  border-radius: 50% !important;
+  font: 600 10px/1 var(--ui-font) !important;
+}
+.svg-plugin-editor-container .section_help:hover {
+  color: var(--accent) !important;
+  border-color: var(--accent) !important;
+}
+.svg-plugin-editor-container .feature_hint_close {
+  height: auto !important;
+}
+
 /* ── Inline frame embed (![[drawing#frame]]) ───────────────────────────── */
 
 .svg-frame-embed svg {
