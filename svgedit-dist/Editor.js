@@ -27547,17 +27547,17 @@ const t2 = (e, t) => {
       }
     }
   }, x = (O) => {
-    const X = O.target.parentNode, D = t.getMouseTarget(O), { tagName: z } = D;
-    if (z === "text" && t.getCurrentMode() !== "textedit") {
+    const H = O.target, D = (H.closest?.("text, foreignObject") ?? H).parentNode, z = t.getMouseTarget(O), { tagName: R } = z;
+    if (R === "text" && t.getCurrentMode() !== "textedit") {
       t.setTextFreshCreate(!1);
-      const Z = me(O.clientX, O.clientY, t.requireRootSctm());
-      t.textActions.select(D, Z.x, Z.y);
+      const Y = me(O.clientX, O.clientY, t.requireRootSctm());
+      t.textActions.select(z, Y.x, Y.y);
     }
-    if (D === t.getSvgRoot() || X === t.getCurrentGroup() || (t.getCurrentGroup() && t.leaveContext(), X.tagName !== "g" && X.tagName !== "a" || Mn.isLayer(X) || D === t.selectorManager.selectorParentGroup))
+    if (z === t.getSvgRoot() || D === t.getCurrentGroup() || (t.getCurrentGroup() && t.leaveContext(), D.tagName !== "g" && D.tagName !== "a" || Mn.isLayer(D) || z === t.selectorManager.selectorParentGroup))
       return;
-    t.setContext(D);
-    const R = t.getMouseTarget(O);
-    R && R.parentNode === t.getCurrentGroup() && t.selectOnly([R], !0);
+    t.setContext(z);
+    const Z = t.getMouseTarget(O);
+    Z && Z.parentNode === t.getCurrentGroup() && t.selectOnly([Z], !0);
   }, C = PN, w = (O) => {
     if (!O || !(O instanceof SVGGraphicsElement))
       return !1;
