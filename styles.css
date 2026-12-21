@@ -357,3 +357,28 @@
   background: var(--icon-hover-bg) !important;
   color: var(--icon-hover) !important;
 }
+
+/* ── Right-panel rail icons and shortcut hints ─────────────────────────────
+   The rail's icons are plain <button>s (RightPanel.buildRail) and the View menu's
+   shortcut hints are <kbd>s. Obsidian's button rule paints its own background,
+   shadow and colour over the first, and its kbd rule a dark colour over the second;
+   re-assert svgedit.css so they match the left panel's icons in both themes. */
+.svg-plugin-editor-container #sidepanel_rail .rail_btn {
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--icon) !important;
+}
+.svg-plugin-editor-container #sidepanel_rail .rail_btn:hover:not(:disabled) {
+  background: var(--icon-hover-bg) !important;
+  color: var(--icon-hover) !important;
+}
+.svg-plugin-editor-container #sidepanel_rail .rail_btn.active {
+  background: var(--accent-soft) !important;
+  color: var(--accent) !important;
+}
+.svg-plugin-editor-container .vm-keys {
+  background: transparent !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  color: var(--muted) !important;
+}
