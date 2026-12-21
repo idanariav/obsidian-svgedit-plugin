@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { groupVersionsByName } from "../../src/modals/VaultVersionsModal";
 
 vi.mock("../../src/view/SvgView", () => ({ SvgView: class {} }));
@@ -22,6 +22,9 @@ describe("groupVersionsByName", () => {
 });
 
 describe("versionDescription", () => {
+  // a frozen clock: `ago(2)` and the call must see the same instant, or the day count flips a day when a few ms tick over
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-06-15T12:00:00Z")); });
+  afterEach(() => { vi.useRealTimers(); });
   const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
   it("tags automatic versions with their expiry", () => {
     const base = { id: "x", name: "x", svg: "" };
