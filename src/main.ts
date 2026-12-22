@@ -17,6 +17,7 @@ import {
   pickVaultFile,
   resolveVaultLink,
   drawingSourceFor,
+  activeVersionImages,
   hasCompanionMd,
   readDrawingSvg,
   pickFrame,
@@ -202,6 +203,7 @@ export default class SvgPlugin extends Plugin {
   private installHostBridge(): void {
     window.svgEditHost = {
       pickVaultImage: async () => {
+        const versionImages = await activeVersionImages(this.app, this.settings);
         const file = await pickVaultFile(
           this.app,
           "Pick a vault image or drawing to import…",
@@ -209,7 +211,7 @@ export default class SvgPlugin extends Plugin {
             const ext = f.extension.toLowerCase();
             // Skip image exports that have a companion `.md` — the drawing note
             // is offered instead, so the rendered image isn't a duplicate pick.
-            if (IMAGE_EXTENSIONS.has(ext)) return !hasCompanionMd(this.app, f);
+            if (IMAGE_EXTENSIONS.has(ext)) return !hasCompanionMd(this.app, f) && !versionImages.has(f.path);
             return ext === "md" && isSvgDrawingFile(this.app, f);
           },
         );
@@ -217,7 +219,7 @@ export default class SvgPlugin extends Plugin {
 
         // A drawing source (the picked drawing note, or an image's companion
         // note) can be imported whole or cropped to one of its frames.
-        const drawing = drawingSourceFor(this.app, file);
+        const drawing = versionImages.get(file.path) ?? drawingSourceFor(this.app, file);
         if (drawing) {
           const svg = await readDrawingSvg(this.app, drawing);
           if (svg) {

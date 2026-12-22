@@ -13,7 +13,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { TFile } from "obsidian";
 import { registerFileSyncHandlers, DRAWING_LINK_FLUSH_DELAY_MS, renameVersionExports, removeVersionExports } from "../src/fileSync";
-import { replaceSvg, reconcileLinkedFiles, extractSvg } from "../src/data/SvgData";
+import { replaceSvg, reconcileLinkedFiles, extractSvg, createDrawingTemplate, replaceSnapshots } from "../src/data/SvgData";
 
 function makeFakePlugin(keepInSync: boolean, leaves: unknown[]) {
   const vaultHandlers: Record<string, (...args: unknown[]) => unknown> = {};
@@ -334,6 +334,35 @@ describe("fileSync: a version's exports follow the version", () => {
     await removeVersionExports(env.plugin as never, "Draw/board.md", { id: "v1", name: "A" });
     expect(env.deleted.sort()).toEqual(["Img/board-A.png", "Img/board-A.svg"]);
     expect(env.plugin.settings.frameExportManifest).toEqual({ "Draw/board.md::v2": ["Img/board-B.png"] });
+  });
+
+  // One-off frame exports (the Export dialog) aren't in the manifest; they're found by their exact names.
+  function withDrawing(paths: string[], manifest: Record<string, string[]>) {
+    const env = versionPlugin(["Draw/board.md", ...paths], manifest);
+    const framed = '<svg xmlns="http://www.w3.org/2000/svg"><rect data-frame="1" x="0" y="0" width="1" height="1"><title>Hero</title></rect></svg>';
+    const content = replaceSnapshots(createDrawingTemplate(false, framed), [
+      { id: "v1", name: "A", createdAt: "2026-01-01T00:00:00.000Z", svg: framed },
+      { id: "v2", name: "A Hero", createdAt: "2026-01-02T00:00:00.000Z", svg: framed },
+    ], false);
+    Object.assign(env.plugin.app.vault, { read: vi.fn(async () => content) });
+    return env;
+  }
+
+  it("deleting a version deletes its one-off frame exports, not a same-named version's image", async () => {
+    // "A" + frame "Hero" and version "A Hero" both spell board-A-Hero: the version owns it.
+    const env = withDrawing(["Img/board-A-Hero.png", "Img/board-A.png"], {});
+    await removeVersionExports(env.plugin as never, "Draw/board.md", { id: "v1", name: "A" });
+    expect(env.deleted).toEqual(["Img/board-A.png"]);
+    const free = withDrawing(["Img/board-B-Hero.png"], {});
+    await removeVersionExports(free.plugin as never, "Draw/board.md", { id: "v3", name: "B" });
+    expect(free.deleted).toEqual(["Img/board-B-Hero.png"]);
+  });
+
+  it("renaming a version renames its one-off frame exports without recording them for auto-cleanup", async () => {
+    const env = withDrawing(["Img/board-B-Hero.png"], {});
+    await renameVersionExports(env.plugin as never, "Draw/board.md", { id: "v3", name: "Final" }, "B");
+    expect(env.renamed).toEqual([["Img/board-B-Hero.png", "Img/board-Final-Hero.png"]]);
+    expect(env.plugin.settings.frameExportManifest).toEqual({});
   });
 
   it("renaming the drawing carries every version's exports and re-keys them", async () => {

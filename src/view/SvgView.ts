@@ -1052,7 +1052,7 @@ export class SvgView extends TextFileView {
     this.snapshots = this.snapshots.map((s) => (s.id === id ? { ...s, name } : s));
     this.setDirty(true);
     await this.save();
-    if (this.file) await renameVersionExports(this.plugin, this.file.path, { id, name }, target.name);
+    if (this.file) await renameVersionExports(this.plugin, this.file.path, { ...target, name }, target.name);
   }
 
   /** Delete a version and its export files. Deleting the active one leaves none active: exports go back to the

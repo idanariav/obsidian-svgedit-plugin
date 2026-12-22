@@ -148,7 +148,7 @@ describe("SvgView active version", () => {
     const { view } = await open();
     await view.restoreSnapshot("a");
     await view.renameSnapshot("a", "Final");
-    expect(fileSync.renameVersionExports).toHaveBeenCalledWith(expect.anything(), "d/board.md", { id: "a", name: "Final" }, "A");
+    expect(fileSync.renameVersionExports).toHaveBeenCalledWith(expect.anything(), "d/board.md", expect.objectContaining({ id: "a", name: "Final" }), "A");
     expect(view.activeVersion()).toEqual({ id: "a", name: "Final" });
   });
 

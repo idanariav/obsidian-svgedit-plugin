@@ -1,7 +1,10 @@
 import { App, FuzzySuggestModal, TFile } from "obsidian";
 import { IMAGE_EXTENSIONS } from "../constants";
 import { isSvgDrawingFile } from "../data/frontmatter";
-import { extractSvg } from "../data/SvgData";
+import { extractSvg, extractSnapshots } from "../data/SvgData";
+import { activeSnapshot, versionFileSuffix } from "../data/versions";
+import { getCompanionPath } from "../export/exporter";
+import type { SvgPluginSettings } from "../settings/defaults";
 
 /** Host bridge svgedit feature-detects on `window` to offer "import/link from vault". */
 export interface SvgEditHost {
@@ -231,4 +234,25 @@ export function drawingSourceFor(app: App, file: TFile): TFile | null {
     }
   }
   return null;
+}
+
+/**
+ * The whole-canvas images of drawings' *active* versions (`drawing-<version>.png`), mapped to their drawing: they show
+ * what the drawing holds now, so the picker offers the drawing instead. An older version's image shows something the
+ * drawing no longer holds, so it stays a plain image.
+ */
+export async function activeVersionImages(app: App, settings: SvgPluginSettings): Promise<Map<string, TFile>> {
+  const images = new Map<string, TFile>();
+  for (const [key, paths] of Object.entries(settings.frameExportManifest ?? {})) {
+    const [drawingPath, versionId] = key.split("::");
+    const drawing = versionId ? app.vault.getAbstractFileByPath(drawingPath) : null;
+    if (!(drawing instanceof TFile) || !isSvgDrawingFile(app, drawing)) continue;
+    const active = activeSnapshot(extractSnapshots(await app.vault.cachedRead(drawing)));
+    if (active?.id !== versionId) continue;
+    for (const ext of ["png", "svg"] as const) {
+      const image = getCompanionPath(drawingPath, ext, settings, versionFileSuffix(active.name));
+      if (paths.includes(image)) images.set(image, drawing);
+    }
+  }
+  return images;
 }

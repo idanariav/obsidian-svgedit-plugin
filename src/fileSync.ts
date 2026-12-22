@@ -1,8 +1,10 @@
 import { TAbstractFile, TFile, normalizePath } from "obsidian";
 import type SvgPlugin from "./main";
 import type { SvgView } from "./view/SvgView";
-import { getCompanionPath, exportManifestKey, exportManifestKeysOf } from "./export/exporter";
+import { getCompanionPath, exportManifestKey, exportManifestKeysOf, frameFileSuffix } from "./export/exporter";
 import { versionFileSuffix } from "./data/versions";
+import { extractSnapshots, extractSvg } from "./data/SvgData";
+import { listFrames } from "./export/frames";
 import { isSvgDrawingFile } from "./data/frontmatter";
 import { rewriteVaultLinks, rewriteDrawingVaultLinks } from "./data/SvgData";
 import { modifyDrawingFile } from "./drawingFile";
@@ -344,17 +346,37 @@ async function moveExports(
   return next;
 }
 
+/** A version as its export files are found: `svg` is its content, whose frames name one-off frame exports. */
+type ExportedVersion = { id: string; name: string; svg?: string };
+
 /**
- * A version's export files: the ones recorded for it, plus its whole-canvas companions when they exist (a one-off
- * export of a version that was never active writes them without recording them).
+ * A version's export files: the ones recorded for it, plus any one-off exports of it that exist. Those aren't recorded
+ * (the next auto-export would delete them as stale), so they're found by their exact names: the whole canvas, and one
+ * per frame of the version or of the drawing. A name that another version owns is left alone.
  */
-function versionExportPaths(plugin: SvgPlugin, drawingPath: string, version: { id: string; name: string }): string[] {
-  const recorded = plugin.settings.frameExportManifest?.[exportManifestKey(drawingPath, version.id)] ?? [];
+async function versionExportPaths(
+  plugin: SvgPlugin,
+  drawingPath: string,
+  version: ExportedVersion,
+): Promise<{ recorded: string[]; oneOff: string[] }> {
+  const manifest = plugin.settings.frameExportManifest ?? {};
+  const key = exportManifestKey(drawingPath, version.id);
+  const recorded = manifest[key] ?? [];
+  const drawing = plugin.app.vault.getAbstractFileByPath(drawingPath);
+  const content = drawing instanceof TFile ? await plugin.app.vault.read(drawing) : "";
+  const frames = [version.svg, extractSvg(content)].flatMap((svg) => (svg ? listFrames(svg).map((f) => f.name) : []));
+  const companionsOf = (suffix: string) =>
+    (["svg", "png"] as const).map((ext) => normalizePath(getCompanionPath(drawingPath, ext, plugin.settings, suffix)));
+
+  const owned = new Set([
+    ...exportManifestKeysOf(manifest, drawingPath).filter((k) => k !== key).flatMap((k) => manifest[k]),
+    ...extractSnapshots(content).filter((s) => s.id !== version.id).flatMap((s) => companionsOf(versionFileSuffix(s.name))),
+  ]);
   const suffix = versionFileSuffix(version.name);
-  const companions = (["svg", "png"] as const)
-    .map((ext) => normalizePath(getCompanionPath(drawingPath, ext, plugin.settings, suffix)))
-    .filter((p) => plugin.app.vault.getAbstractFileByPath(p) instanceof TFile);
-  return [...new Set([...recorded, ...companions])];
+  const oneOff = [...new Set([suffix, ...frames.map((f) => suffix + frameFileSuffix(f))])]
+    .flatMap(companionsOf)
+    .filter((p) => !recorded.includes(p) && !owned.has(p) && plugin.app.vault.getAbstractFileByPath(p) instanceof TFile);
+  return { recorded, oneOff };
 }
 
 /**
@@ -364,16 +386,17 @@ function versionExportPaths(plugin: SvgPlugin, drawingPath: string, version: { i
 export async function renameVersionExports(
   plugin: SvgPlugin,
   drawingPath: string,
-  version: { id: string; name: string },
+  version: ExportedVersion,
   oldName: string,
 ): Promise<void> {
   const stem = companionStem(plugin, drawingPath);
   const oldStem = stem + versionFileSuffix(oldName);
   const newStem = stem + versionFileSuffix(version.name);
   if (oldStem === newStem) return;
-  const paths = versionExportPaths(plugin, drawingPath, { id: version.id, name: oldName });
-  if (!paths.length) return;
-  const next = await moveExports(plugin, paths, oldStem, newStem, "replace-target");
+  const { recorded, oneOff } = await versionExportPaths(plugin, drawingPath, { ...version, name: oldName });
+  await moveExports(plugin, oneOff, oldStem, newStem, "replace-target");
+  if (!recorded.length) return;
+  const next = await moveExports(plugin, recorded, oldStem, newStem, "replace-target");
   plugin.settings.frameExportManifest[exportManifestKey(drawingPath, version.id)] = next;
   await plugin.saveSettings();
 }
@@ -382,9 +405,10 @@ export async function renameVersionExports(
 export async function removeVersionExports(
   plugin: SvgPlugin,
   drawingPath: string,
-  version: { id: string; name: string },
+  version: ExportedVersion,
 ): Promise<void> {
-  for (const path of versionExportPaths(plugin, drawingPath, version)) {
+  const { recorded, oneOff } = await versionExportPaths(plugin, drawingPath, version);
+  for (const path of [...recorded, ...oneOff]) {
     const f = plugin.app.vault.getAbstractFileByPath(path);
     if (f instanceof TFile) await plugin.app.vault.delete(f);
   }

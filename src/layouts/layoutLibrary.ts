@@ -8,7 +8,9 @@ import {
   setDrawingVersion,
   createDrawingTemplate,
   reconcileLinkedFiles,
+  extractSnapshots,
 } from "../data/SvgData";
+import { activeSnapshot, versionFileSuffix } from "../data/versions";
 import { runMigrations } from "../data/migrations";
 import { getCompanionPath } from "../export/exporter";
 import { uniqueVaultPath } from "../data/uniqueName";
@@ -30,6 +32,8 @@ export interface LayoutEntry {
   readOnly: true;
   vaultLink?: string;
   thumbnail?: string;
+  /** The active version's export suffix, which its exported image carries. */
+  exportSuffix?: string;
 }
 
 /** What the editor hands over when "Save current" is used. */
@@ -142,7 +146,8 @@ export class LayoutLibrary {
     }
     // A drawing is recognised by its Drawing block, not the metadata cache,
     // which lags behind a rename.
-    const stored = extractSvg(await this.plugin.app.vault.cachedRead(file));
+    const content = await this.plugin.app.vault.cachedRead(file);
+    const stored = extractSvg(content);
     const entry = stored ? layoutFromStoredSvg(path, stored, group.split("/").pop()!) : null;
     if (!entry || !exists()) {
       // Moved again or gone while being read: the later event owns the entry.
@@ -150,7 +155,8 @@ export class LayoutLibrary {
       this.entries.delete(path);
       return;
     }
-    this.entries.set(path, entry);
+    const active = activeSnapshot(extractSnapshots(content));
+    this.entries.set(path, active ? { ...entry, exportSuffix: versionFileSuffix(active.name) } : entry);
   }
 
   /** The picker entries: folders in setting order, then by name, each with its vault link and export thumbnail. */
@@ -163,15 +169,18 @@ export class LayoutLibrary {
       .map((e) => {
         const file = app.vault.getAbstractFileByPath(e.id);
         if (!(file instanceof TFile)) return e;
-        return { ...e, vaultLink: app.metadataCache.fileToLinktext(file, ""), thumbnail: this.thumbnailFor(file) };
+        return { ...e, vaultLink: app.metadataCache.fileToLinktext(file, ""), thumbnail: this.thumbnailFor(file, e.exportSuffix) };
       });
   }
 
   /** The drawing's exported image, if it has one (the resource URL changes with the file's mtime). */
-  private thumbnailFor(file: TFile): string | undefined {
-    for (const ext of ["png", "svg"] as const) {
-      const exported = this.plugin.app.vault.getAbstractFileByPath(getCompanionPath(file.path, ext, this.plugin.settings));
-      if (exported instanceof TFile) return this.plugin.app.vault.getResourcePath(exported);
+  private thumbnailFor(file: TFile, versionSuffix = ""): string | undefined {
+    // The active version's image first; the plain one if that hasn't been exported yet.
+    for (const suffix of new Set([versionSuffix, ""])) {
+      for (const ext of ["png", "svg"] as const) {
+        const exported = this.plugin.app.vault.getAbstractFileByPath(getCompanionPath(file.path, ext, this.plugin.settings, suffix));
+        if (exported instanceof TFile) return this.plugin.app.vault.getResourcePath(exported);
+      }
     }
     return undefined;
   }

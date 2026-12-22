@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { TFile } from "obsidian";
 import { LayoutLibrary, layoutFolderOf, layoutFromStoredSvg, normalizeFolders, safeFileName } from "../../src/layouts/layoutLibrary";
-import { createDrawingTemplate, extractSvg, getCanvasBg, getDrawingVersion } from "../../src/data/SvgData";
+import { createDrawingTemplate, extractSvg, getCanvasBg, getDrawingVersion, replaceSnapshots } from "../../src/data/SvgData";
 
 
 const svg = (attrs: string, body = "<g class=\"layer\"><title>L</title><rect/></g>") =>
@@ -65,6 +65,21 @@ describe("LayoutLibrary", () => {
     expect(list.map((l) => [l.group, l.name])).toEqual([["Layouts", "vertical_two"], ["Frameworks", "Iceberg (framework)"]]);
     expect(list[1]).toMatchObject({ vaultLink: "Iceberg (framework)", thumbnail: "app://Visuals/frameworks/Iceberg (framework).svg" });
     expect(list[0].thumbnail).toBeUndefined();
+  });
+
+  it("shows the active version's image as the thumbnail", async () => {
+    const stored = svg('width="1080" height="1350"');
+    const env = makeVault({
+      "Layouts/a.md": replaceSnapshots(createDrawingTemplate(false, stored), [
+        { id: "v1", name: "Dark", createdAt: "2026-01-01T00:00:00.000Z", svg: stored, active: true },
+      ], false),
+      "Layouts/a.png": "",
+      "Layouts/a-Dark.png": "",
+    });
+    await env.library.rebuild();
+    expect(env.library.list()[0].thumbnail).toBe("app://Layouts/a-Dark.png");
+    env.vault.files.delete("Layouts/a-Dark.png");
+    expect(env.library.list()[0].thumbnail).toBe("app://Layouts/a.png");
   });
 
   it("follows a file's edits, renames and removal", async () => {
