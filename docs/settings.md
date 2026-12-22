@@ -202,10 +202,15 @@ wins**. Drawings that match no mapping export next to themselves as usual.
   visual bug. Toggling this setting updates any already-open drawing
   immediately, no reopen needed.
 
+- The log names a drawing once, on a `file` line, when the lines after it start
+  being about that drawing. **Copy this drawing's** (next to **Copy to
+  clipboard**) copies only the lines about the drawing that is open.
+
 ### Keep debug log entries for (days)
 
 - **Values:** a whole number of days (default **7**); **0** keeps every entry
 - Entries older than this are removed from the debug log when the plugin loads
   and every hour while it is logging, so a log left on for weeks stays short
   and the moments around a bug are easy to find. The log is also capped in size
-  (about 500,000 characters), whatever this is set to.
+  (about 10 to 20 million characters, several hours of heavy drawing), whatever
+  this is set to.

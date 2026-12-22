@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { DebugLog, dropExpired } from "../../src/debug/debugLog";
+import { DebugLog, MAX_LOG_CHARS, dropExpired, linesForFile } from "../../src/debug/debugLog";
 
 /** Minimal in-memory stand-in for Obsidian's DataAdapter, covering only the
  *  methods DebugLog calls (exists/read/write/append/stat). */
@@ -50,9 +50,44 @@ describe("DebugLog", () => {
 
     const contents = files.get("debug.log") ?? "";
     const lines = contents.trim().split("\n");
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z svg-changed \{"file":"a\.md","bytes":42\}$/);
-    expect(lines[1]).toMatch(/save-success \{"ms":5\}$/);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z file \{"file":"a\.md"\}$/);
+    expect(lines[1]).toMatch(/svg-changed \{"bytes":42\}$/);
+    expect(lines[2]).toMatch(/save-success \{"ms":5\}$/);
+  });
+
+  it("names the drawing only when it changes", async () => {
+    const { adapter, files } = makeFakeAdapter();
+    const log = new DebugLog(makeFakeApp(adapter), "debug.log", () => true);
+    log.log("view-load", { file: "a.md", bytes: 1 });
+    log.log("save-start", { file: "a.md" });
+    log.log("svgedit-warn", { message: "page-wide" });
+    log.log("view-load", { file: "b.md" });
+    log.log("save-start", { file: "a.md" });
+    await log.flush();
+    const lines = (files.get("debug.log") ?? "").trim().split("\n").map((l) => l.slice(l.indexOf(" ") + 1));
+    expect(lines).toEqual([
+      'file {"file":"a.md"}',
+      'view-load {"bytes":1}',
+      "save-start",
+      'svgedit-warn {"message":"page-wide"}',
+      'file {"file":"b.md"}',
+      "view-load",
+      'file {"file":"a.md"}',
+      "save-start",
+    ]);
+    expect(linesForFile(files.get("debug.log") ?? "", "b.md").trim().split("\n")).toHaveLength(2);
+    expect(linesForFile(files.get("debug.log") ?? "", "a.md")).not.toContain("b.md");
+  });
+
+  it("names the drawing again after clear()", async () => {
+    const { adapter } = makeFakeAdapter();
+    const log = new DebugLog(makeFakeApp(adapter), "debug.log", () => true);
+    log.log("view-load", { file: "a.md" });
+    await log.flush();
+    await log.clear();
+    log.log("save-start", { file: "a.md" });
+    expect(await log.read()).toContain('file {"file":"a.md"}');
   });
 
   it("read() flushes pending lines first", async () => {
@@ -72,18 +107,33 @@ describe("DebugLog", () => {
     expect(await log.read()).toBe("");
   });
 
-  it("truncates the file once it grows past the size cap", async () => {
+  it("cuts the file back to whole lines once it passes twice the size cap", async () => {
     const { adapter, files } = makeFakeAdapter();
     const log = new DebugLog(makeFakeApp(adapter), "debug.log", () => true);
-    // Seed the file past the 1,000,000-char truncation threshold (2x the cap)
-    // directly, then trigger one more append to run the cap check.
-    files.set("debug.log", "x".repeat(1_000_001));
+    const line = `old ${"x".repeat(995)}\n`;
+    files.set("debug.log", line.repeat((MAX_LOG_CHARS * 2) / line.length + 1));
     log.log("save-success", { ms: 1 });
     await log.flush();
 
     const contents = files.get("debug.log") ?? "";
-    expect(contents.length).toBeLessThan(1_000_001);
+    expect(contents.length).toBeLessThanOrEqual(MAX_LOG_CHARS);
+    expect(contents.length).toBeGreaterThan(MAX_LOG_CHARS - 2 * line.length);
+    expect(contents.startsWith("old x")).toBe(true);
     expect(contents).toContain("save-success");
+  });
+
+  it("keeps the drawing's name when the size cap cuts off the line that gave it", async () => {
+    const { adapter, files } = makeFakeAdapter();
+    const log = new DebugLog(makeFakeApp(adapter), "debug.log", () => true);
+    const line = `2026-12-22T08:00:00.000Z old ${"x".repeat(995)}\n`;
+    const named = '2026-12-22T07:00:00.000Z file {"file":"a.md"}\n';
+    files.set("debug.log", named + line.repeat((MAX_LOG_CHARS * 2) / line.length + 1));
+    log.log("save-success", { ms: 1 });
+    await log.flush();
+
+    const contents = files.get("debug.log") ?? "";
+    expect(contents.startsWith('2026-12-22T08:00:00.000Z file {"file":"a.md"}\n')).toBe(true);
+    expect(linesForFile(contents, "a.md")).toBe(contents);
   });
 });
 
@@ -96,6 +146,13 @@ describe("debug log expiry", () => {
   it("dropExpired keeps entries at or after the cutoff and drops a fragment without a timestamp", () => {
     const contents = 'ingrip_2","x":648}\n' + at(NOW - 8 * DAY, "old") + at(NOW - 7 * DAY, "edge") + at(NOW - DAY, "new");
     expect(dropExpired(contents, NOW - 7 * DAY)).toBe(at(NOW - 7 * DAY, "edge") + at(NOW - DAY, "new"));
+  });
+
+  it("dropExpired keeps the drawing's name when the line that gave it expires", () => {
+    const contents = at(NOW - 9 * DAY, 'file {"file":"a.md"}').replace(" {}", "") + at(NOW - DAY, "new");
+    expect(dropExpired(contents, NOW - 7 * DAY)).toBe(
+      `${new Date(NOW - DAY).toISOString()} file {"file":"a.md"}\n` + at(NOW - DAY, "new"),
+    );
   });
 
   it("prune() drops entries older than keepDays from the file", async () => {

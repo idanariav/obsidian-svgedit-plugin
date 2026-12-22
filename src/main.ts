@@ -30,7 +30,7 @@ import { registerCommands, tryCreateDrawingViaTemplater, createDrawingAt } from 
 import { registerFileSyncHandlers } from "./fileSync";
 import { isSvgDrawingFile, resolveEffectiveSettings } from "./data/frontmatter";
 import { VIEW_TYPE_SVG } from "./constants";
-import { DebugLog } from "./debug/debugLog";
+import { DebugLog, linesForFile } from "./debug/debugLog";
 import { createApi, type SketchEditorApi } from "./api";
 import { LayoutLibrary } from "./layouts/layoutLibrary";
 
@@ -173,6 +173,19 @@ export default class SvgPlugin extends Plugin {
     this.uninstallPatch?.();
     delete window.svgEditHost;
     await this.debugLog.flush();
+  }
+
+  /** Copy the debug log's lines about the drawing that is open, for a bug report
+   *  about it: the whole log covers every drawing worked on. */
+  async copyDrawingDebugLog(): Promise<void> {
+    const path = this.app.workspace.getActiveViewOfType(SvgView)?.file?.path;
+    if (!path) {
+      new Notice("Open the drawing first.");
+      return;
+    }
+    const contents = linesForFile(await this.debugLog.read(), path);
+    await navigator.clipboard.writeText(contents || "(empty)");
+    new Notice(contents ? "This drawing's debug log copied to clipboard." : "No debug log entries for this drawing.");
   }
 
   /** The vault path the active drawing's links should resolve against. */

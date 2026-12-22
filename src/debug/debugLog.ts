@@ -1,8 +1,10 @@
 import type { App } from "obsidian";
 
-/** Cap on the log file's size in characters; once exceeded the oldest content
- *  is dropped so a long debug session can't grow the file unbounded. */
-const MAX_LOG_CHARS = 500_000;
+/** Size in characters the log file is cut back to once it passes twice this, so
+ *  a long debug session can't grow it unbounded. Heavy drawing writes about 2MB
+ *  an hour, so this holds several hours of work: a bug can be reported after
+ *  moving on to other drawings. */
+export const MAX_LOG_CHARS = 10_000_000;
 /** How long to batch log lines before writing, so a burst of edits (e.g.
  *  dragging a path node) doesn't turn into one disk write per event. */
 const FLUSH_DELAY_MS = 500;
@@ -11,18 +13,57 @@ const FLUSH_DELAY_MS = 500;
 const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+// A drawing is named once, on a `file` line, when the lines that follow start
+// being about it: repeating the path on every line was a seventh of the log.
+const FILE_LINE = /^\S+ file (\{.*\})$/;
+
+/** The drawing a `file` line names, or null for any other line. */
+function fileNamedBy(line: string): string | null {
+  const json = FILE_LINE.exec(line)?.[1];
+  if (!json) return null;
+  try {
+    return (JSON.parse(json) as { file: string }).file;
+  } catch {
+    return null;
+  }
+}
+
+const fileLine = (time: string, file: string): string => `${time} file ${JSON.stringify({ file })}\n`;
+
+/** `kept`, the end of a log whose start `dropped` was cut off, with the name of
+ *  the drawing its first lines are about put back on top. */
+function keepFileName(dropped: string, kept: string): string {
+  if (!kept || fileNamedBy(kept.slice(0, kept.indexOf("\n"))) !== null) return kept;
+  let file: string | null = null;
+  for (const line of dropped.split("\n")) file = fileNamedBy(line) ?? file;
+  return file === null ? kept : fileLine(kept.slice(0, kept.indexOf(" ")), file) + kept;
+}
+
+/** The lines of `contents` that are about the drawing at `file`. */
+export function linesForFile(contents: string, file: string): string {
+  let current: string | null = null;
+  return contents
+    .split("\n")
+    .filter((line) => {
+      current = fileNamedBy(line) ?? current;
+      return line !== "" && current === file;
+    })
+    .map((line) => line + "\n")
+    .join("");
+}
+
 /** The entries of `contents` logged at or after `cutoff` (ms since epoch). A
  *  line without a leading timestamp, such as the fragment the size cap leaves
  *  at the top, goes too. */
 export function dropExpired(contents: string, cutoff: number): string {
-  return contents
-    .split("\n")
-    .filter((line) => {
-      const time = Date.parse(line.slice(0, line.indexOf(" ")));
-      return Number.isFinite(time) && time >= cutoff;
-    })
-    .map((line) => line + "\n")
-    .join("");
+  let dropped = "";
+  let kept = "";
+  for (const line of contents.split("\n")) {
+    const time = Date.parse(line.slice(0, line.indexOf(" ")));
+    if (Number.isFinite(time) && time >= cutoff) kept += line + "\n";
+    else dropped += line + "\n";
+  }
+  return keepFileName(dropped, kept);
 }
 
 /** Append-only action log for diagnosing hard-to-reproduce editor bugs (e.g. a
@@ -37,6 +78,8 @@ export class DebugLog {
   private flushTimer: number | null = null;
   private flushing: Promise<void> = Promise.resolve();
   private lastPrune = 0;
+  /** The drawing the latest lines are about (the last `file` line written). */
+  private file: string | null = null;
 
   /** @param keepDays entries older than this many days are dropped; 0 keeps
    *  them (the size cap still applies) */
@@ -49,8 +92,14 @@ export class DebugLog {
 
   log(event: string, detail?: Record<string, unknown>): void {
     if (!this.isEnabled()) return;
-    const line = `${new Date().toISOString()} ${event}${detail ? " " + JSON.stringify(detail) : ""}\n`;
-    this.buffer.push(line);
+    const time = new Date().toISOString();
+    const { file, ...rest } = detail ?? {};
+    if (typeof file === "string" && file !== this.file) {
+      this.file = file;
+      this.buffer.push(fileLine(time, file));
+    }
+    const json = Object.keys(rest).length ? " " + JSON.stringify(rest) : "";
+    this.buffer.push(`${time} ${event}${json}\n`);
     if (this.flushTimer === null) {
       this.flushTimer = window.setTimeout(() => {
         this.flushTimer = null;
@@ -79,7 +128,10 @@ export class DebugLog {
       const stat = await adapter.stat(this.logPath);
       if (stat && stat.size > MAX_LOG_CHARS * 2) {
         const existing = await adapter.read(this.logPath);
-        await adapter.write(this.logPath, existing.slice(-MAX_LOG_CHARS));
+        const tail = existing.slice(-MAX_LOG_CHARS);
+        // start at a whole line, not partway through the oldest kept one
+        const kept = tail.slice(tail.indexOf("\n") + 1);
+        await adapter.write(this.logPath, keepFileName(existing.slice(0, existing.length - kept.length), kept));
       }
       if (Date.now() - this.lastPrune >= PRUNE_INTERVAL_MS) await this.dropExpiredNow();
     } catch { /* best-effort */ }
@@ -117,6 +169,7 @@ export class DebugLog {
   /** Empty the log file. Used by the "Clear debug log" settings button. */
   async clear(): Promise<void> {
     this.buffer = [];
+    this.file = null;
     try {
       await this.app.vault.adapter.write(this.logPath, "");
     } catch { /* best-effort */ }

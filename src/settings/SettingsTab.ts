@@ -624,8 +624,14 @@ export class SvgSettingsTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Debug log")
       .setDesc(
-        "Copy the collected log so it can be attached to a bug report, or clear "
-        + "it to start fresh before reproducing an issue.",
+        "Copy the collected log (all of it, or only the open drawing's lines) so "
+        + "it can be attached to a bug report, or clear it to start fresh before "
+        + "reproducing an issue.",
+      )
+      .addButton((btn) =>
+        btn
+          .setButtonText("Copy this drawing's")
+          .onClick(() => void this.plugin.copyDrawingDebugLog()),
       )
       .addButton((btn) =>
         btn
