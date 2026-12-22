@@ -31,3 +31,10 @@ Left open:
 Images written by the Export dialog for a version (`drawing-<version>.png`, `drawing-<version>-<frame>.png`) aren't recorded in
 `frameExportManifest`. Version rename / delete find them by name (`versionExportPaths`, `src/fileSync.ts`), but renaming or
 deleting the whole drawing only moves the recorded files and the plain companions. Small.
+
+## A drawing that lost content on load is written back without a copy (2026-12-22)
+
+The fork now says what a load dropped: `svgCanvas.getLoadReport()` / the `contentRemoved` event (`hostApi.d.ts`, needs the
+next fork release). The plugin should keep the original (a saved version, `activate` / snapshots) before its first write when the
+report is not empty: `SvgView.runTeardown` saves on closing a tab even when nothing was edited, so opening is enough to
+lose it. Small.
