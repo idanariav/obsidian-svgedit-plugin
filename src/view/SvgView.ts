@@ -11,8 +11,8 @@ import SvgEditor from "svgedit-editor";
 import type { EditorHostApi } from "../../svgedit-dist/hostApi";
 import { createSvgeditLogSink } from "../debug/svgeditLogSink";
 import type SvgPlugin from "../main";
-import { extractSvg, replaceSvg, reconcileLinkedFiles, getCanvasBg, setCanvasBg, getDrawingVersion, setDrawingVersion, encodeGradientBg, decodeGradientBg, parseGradientElement, isEmptyDrawing, namespaceSvgIds, extractSnapshots, replaceSnapshots, genSnapshotId, type DrawingSnapshot } from "../data/SvgData";
-import { manualSnapshots, pruneExpiredSnapshots, activeSnapshot, setActiveSnapshot, versionNameError } from "../data/versions";
+import { extractSvg, replaceSvg, reconcileLinkedFiles, getCanvasBg, setCanvasBg, getDrawingVersion, setDrawingVersion, encodeGradientBg, decodeGradientBg, parseGradientElement, isEmptyDrawing, isUnreadableDrawing, isTruncatedDrawing, namespaceSvgIds, extractSnapshots, replaceSnapshots, genSnapshotId, type DrawingSnapshot } from "../data/SvgData";
+import { manualSnapshots, pruneExpiredSnapshots, keepOriginal, activeSnapshot, setActiveSnapshot, versionNameError } from "../data/versions";
 import { renameVersionExports, removeVersionExports } from "../fileSync";
 import { runMigrations } from "../data/migrations";
 import { refreshLockedEmbeds } from "../data/lockedEmbeds";
@@ -77,6 +77,8 @@ export class SvgView extends TextFileView {
   /** Canvas background color awaiting an editor that isn't initialized yet;
    *  paired with pendingSvg and applied once init delivers the drawing. */
   private pendingBg: string | null = null;
+  /** The pending drawing as its file holds it, for keepOriginalIfStripped. */
+  private pendingStored: string | null = null;
   /** Whether the pending content (delivered once the editor inits) must be
    *  persisted — set when a backup was restored before the editor was ready. */
   private pendingDirty = false;
@@ -108,6 +110,9 @@ export class SvgView extends TextFileView {
    *  into the canvas. Until then the canvas holds clear()'s EMPTY_SVG, so it must
    *  never be serialized back to the file (that's the empty-revert data loss). */
   private hasLoadedContent = false;
+  /** Set while the current file's drawing could not be loaded, so the canvas shows something else (blank, or the
+   *  previous drawing). Nothing may be read from the canvas or written from it until a load succeeds. */
+  private loadFailed = false;
   /** Last theme applied to svgedit's root. Lets the theme-class MutationObserver
    *  distinguish real theme changes from other class changes (e.g. `.open`) and
    *  ignore our own programmatic "auto"-follow updates. */
@@ -376,22 +381,84 @@ export class SvgView extends TextFileView {
     if (this.pendingSvg !== null) {
       const svg = this.pendingSvg;
       const bg = this.pendingBg;
+      const stored = this.pendingStored ?? "";
       this.pendingSvg = null;
       this.pendingBg = null;
-      this.isLoading = true;
-      try {
-        await this.svgEditor.loadFromString(svg);
-        // See the applyCanvasBg call in setViewData for why this must run
-        // unconditionally (falling back to white) rather than only `if (bg)`.
-        this.applyCanvasBg(bg ?? "#ffffff");
-        this.hasLoadedContent = true;
-      } finally { this.isLoading = false; }
+      this.pendingStored = null;
+      const gen = this.loadGen;
+      const loaded = await this.loadDrawing(svg, bg, stored, gen);
+      if (loaded === false) this.failLoad();
       // A backup restored before init must be written back to the empty file.
-      if (this.pendingDirty) {
+      if (loaded && this.pendingDirty) {
         this.pendingDirty = false;
         this.setDirty(true);
       }
     }
+  }
+
+  /**
+   * Put a stored drawing on the canvas: true once it is there, false when the editor refuses it, null when a newer load
+   * (`gen`) took over meanwhile. `stored` is the drawing as its file holds it (keepOriginalIfStripped).
+   */
+  private async loadDrawing(svg: string, bg: string | null, stored: string, gen: number): Promise<boolean | null> {
+    const editor = this.svgEditor;
+    if (!editor) return null;
+    this.isLoading = true;
+    try {
+      // `noAlert` makes a refused drawing reject (without it the editor alerts and resolves, and the previous canvas
+      // would pass for this drawing). It also mutes the editor's report of removed content, which is said here.
+      await editor.loadFromString(svg, { noAlert: true });
+      if (this.loadGen !== gen) return null;
+      // Restore after load; svgedit's loadFromString doesn't touch the
+      // background. Always apply explicitly (falling back to white), even
+      // when this drawing has no stamped bg: svgedit persists `bkgd_color`
+      // to the shared window.localStorage (see EditorStartup.js), so a
+      // fresh editor instance does NOT reliably start from white — it can
+      // inherit whatever color a different drawing left behind in an
+      // earlier session/pane. Skipping the call here left that leaked
+      // color as this drawing's baseline, so undoing this session's first
+      // background edit "restored" the other drawing's color instead of
+      // this one's true original (white).
+      this.applyCanvasBg(bg ?? "#ffffff");
+      this.keepOriginalIfStripped(stored);
+      this.markLoaded();
+      return true;
+    } catch (e) {
+      if (this.loadGen !== gen) return null;
+      console.error("[Sketch Editor] drawing failed to load:", e);
+      this.log("load-fail", { error: String(e) });
+      return false;
+    } finally {
+      // Only release the loading guard if a newer call hasn't already taken over.
+      if (this.loadGen === gen) this.isLoading = false;
+    }
+  }
+
+  private markLoaded(): void {
+    this.hasLoadedContent = true;
+    this.loadFailed = false;
+    this.contentEl.querySelector(".svg-plugin-load-failed")?.remove();
+  }
+
+  /** The file's drawing could not be loaded: cover the editor, and write nothing until a load succeeds. */
+  private failLoad(): void {
+    this.hasLoadedContent = false;
+    this.loadFailed = true;
+    this.clearAutosaveTimer();
+    this.setDirty(false);
+    this.companionStale = false;
+    if (this.contentEl.querySelector(".svg-plugin-load-failed")) return;
+    this.contentEl.createDiv("svg-plugin-load-failed").createEl("p", {
+      text:
+        "This drawing could not be opened. The file has not been changed. " +
+        "Use \"Edit as Markdown\" to repair it, or restore a saved version from \"Drawing versions\".",
+    });
+  }
+
+  /** Say why an action on the canvas is refused after a failed load. */
+  private refuseUnloaded(): boolean {
+    if (this.loadFailed) new Notice("This drawing could not be opened, so it cannot be changed.");
+    return this.loadFailed;
   }
 
   /** Single place that mutates `dirty`, so the topbar save button's red state
@@ -574,13 +641,14 @@ export class SvgView extends TextFileView {
     // Expired automatic versions go now; the next save writes the list without them.
     this.snapshots = pruneExpiredSnapshots(extractSnapshots(data), this.plugin.settings.autoVersionKeepDays);
     const gen = ++this.loadGen; // uniquely identifies this load
+    const unreadable = isUnreadableDrawing(data);
     let stored = extractSvg(data) ?? EMPTY_SVG;
 
     // Recovery net: the saved drawing is empty but a non-empty backup from a
     // previous session exists — the empty-revert bug (or a sync conflict/crash)
     // likely struck. Offer to restore rather than silently loading blank.
     let restored = false;
-    if (this.file && isEmptyDrawing(stored)) {
+    if (this.file && isEmptyDrawing(stored) && !isTruncatedDrawing(data)) {
       const backup = await getBackup(this.file.path);
       if (this.loadGen !== gen) return;
       if (backup && !isEmptyDrawing(backup)) {
@@ -591,10 +659,16 @@ export class SvgView extends TextFileView {
         if (choice === "restore") {
           stored = backup;
           restored = true;
-        } else if (choice === "discard") {
+        } else if (choice === "discard" && !unreadable) {
           void deleteBackup(this.file.path);
         }
       }
+    }
+
+    if (unreadable && !restored) {
+      this.pendingSvg = null;
+      this.failLoad();
+      return;
     }
 
     // The per-drawing canvas background and plugin version are stashed on the
@@ -613,30 +687,14 @@ export class SvgView extends TextFileView {
     const svg = namespaceSvgIds(embedded, this.file?.path ?? "");
 
     if (this.svgEditor && this.editorReady) {
-      this.isLoading = true;
-      try {
-        await this.svgEditor.loadFromString(svg);
-        // Restore after load; svgedit's loadFromString doesn't touch the
-        // background. Always apply explicitly (falling back to white), even
-        // when this drawing has no stamped bg: svgedit persists `bkgd_color`
-        // to the shared window.localStorage (see EditorStartup.js), so a
-        // fresh editor instance does NOT reliably start from white — it can
-        // inherit whatever color a different drawing left behind in an
-        // earlier session/pane. Skipping the call here left that leaked
-        // color as this drawing's baseline, so undoing this session's first
-        // background edit "restored" the other drawing's color instead of
-        // this one's true original (white).
-        this.applyCanvasBg(bg ?? "#ffffff");
-        this.hasLoadedContent = true;
-      } finally {
-        // Only release the loading guard if a newer call hasn't already taken over.
-        if (this.loadGen === gen) this.isLoading = false;
-      }
+      const loaded = await this.loadDrawing(svg, bg, stored, gen);
+      if (loaded === false) this.failLoad();
       // A restored backup must be written back to the (empty) file.
-      if (restored) this.setDirty(true);
+      if (loaded && restored) this.setDirty(true);
     } else {
       this.pendingSvg = svg;
       this.pendingBg = bg;
+      this.pendingStored = stored;
       this.pendingDirty = restored;
     }
   }
@@ -732,13 +790,34 @@ export class SvgView extends TextFileView {
     // The drawing about to load matches its on-disk companion image (it was
     // exported on the last save), so nothing is stale until an edit lands.
     this.companionStale = false;
+    this.loadFailed = false;
+    this.contentEl.querySelector(".svg-plugin-load-failed")?.remove();
     // Do NOT call loadFromString here.  Obsidian guarantees that setViewData()
     // is always called immediately after clear(), so we let setViewData own all
     // canvas updates.  Calling loadFromString(EMPTY_SVG) here and letting it
     // run un-awaited would race against setViewData's own loadFromString call
     // and could overwrite the correct drawing with a blank canvas.
-    this.pendingSvg = EMPTY_SVG; // overridden by setViewData before init finishes
+    // Nothing to deliver until setViewData says what: an editor that finishes init while setViewData is still waiting
+    // (backup prompt, embed re-bake) must not load a blank canvas and pass it off as this file's drawing.
+    this.pendingSvg = null;
     this.pendingBg = null;
+    this.pendingStored = null;
+  }
+
+  /**
+   * The editor cannot keep everything a file may hold, and any write (closing the tab saves too) drops what it removed
+   * on load. Keep `stored`, the file's drawing, as a version first, and say what was removed.
+   */
+  private keepOriginalIfStripped(stored: string): void {
+    const removed = this.svgEditor?.svgCanvas.getLoadReport() ?? [];
+    if (removed.length === 0) return;
+    const kept = keepOriginal(this.snapshots, stored);
+    const added = kept !== this.snapshots;
+    this.snapshots = kept;
+    const name = kept.find((s) => s.original && s.svg === stored)?.name;
+    this.log("load-removed-content", { removed, version: name, added });
+    const list = removed.map((r) => `${r.name} (${r.count})`).join(", ");
+    new Notice(`Removed, as the editor cannot keep it: ${list}. The drawing as it was is saved as version "${name}".`, 15000);
   }
 
   /** Explicit/settle save: writes the markdown and refreshes the companion
@@ -926,6 +1005,7 @@ export class SvgView extends TextFileView {
   // ── Public helpers ─────────────────────────────────────────────────────────
 
   getSvgString(): string | null {
+    if (this.loadFailed) return null;
     return this.svgEditor?.svgCanvas.getSvgString() ?? null;
   }
 
@@ -933,7 +1013,7 @@ export class SvgView extends TextFileView {
    *  Callers get closures, not the registry, so they can't reach past list/run. */
   editorCommands(): EditorCommands | null {
     const editor = this.svgEditor;
-    if (!editor || !this.editorReady || !editor.commands) return null;
+    if (!editor || !this.editorReady || this.loadFailed || !editor.commands) return null;
     return {
       list: () => editor.commands.list() as ReturnType<EditorCommands["list"]>,
       run: (id, params) => editor.commands.run(id, params),
@@ -949,7 +1029,7 @@ export class SvgView extends TextFileView {
    *  `apply` on just for this serialization and restore it. */
   getExportSvgString(): string | null {
     const canvas = this.svgEditor?.svgCanvas;
-    if (!canvas) return null;
+    if (!canvas || this.loadFailed) return null;
     const prev = canvas.getSvgOption().apply;
     canvas.setSvgOption("apply", true);
     try {
@@ -969,6 +1049,7 @@ export class SvgView extends TextFileView {
 
   async insertSvgFragment(fragment: string): Promise<void> {
     if (!this.svgEditor) return;
+    if (this.loadFailed) throw new Error("this drawing could not be opened");
 
     // An incremental, undoable edit — not a document reload — so the user's
     // selection/zoom/group context and undo history survive. svgCanvas fires
@@ -1002,7 +1083,7 @@ export class SvgView extends TextFileView {
   /** The live canvas in the same form a snapshot stores it (canvas background
    *  stamped on the root), so it can be shown next to saved versions. */
   currentSvg(): string | null {
-    if (!this.svgEditor) return null;
+    if (!this.svgEditor || this.loadFailed) return null;
     return this.stampCanvasBg(this.svgEditor.svgCanvas.getSvgString());
   }
 
@@ -1016,6 +1097,7 @@ export class SvgView extends TextFileView {
    *  responsible for only offering this action under MAX_DRAWING_SNAPSHOTS —
    *  at capacity, replaceSnapshot() is the way to save new content. Throws on a name versionNameError refuses. */
   async saveSnapshot(name: string): Promise<void> {
+    if (this.refuseUnloaded()) return;
     if (!this.svgEditor || manualSnapshots(this.snapshots).length >= MAX_DRAWING_SNAPSHOTS) return;
     const error = versionNameError(name, this.snapshots);
     if (error) throw new Error(error);
@@ -1033,7 +1115,7 @@ export class SvgView extends TextFileView {
   /** Overwrite an existing snapshot's content with the live canvas, keeping
    *  its id and name; it becomes the active version. The "at capacity" path for saving new content. */
   async replaceSnapshot(id: string): Promise<void> {
-    if (!this.svgEditor) return;
+    if (!this.svgEditor || this.refuseUnloaded()) return;
     const svg = this.stampCanvasBg(this.svgEditor.svgCanvas.getSvgString());
     const idx = this.snapshots.findIndex((s) => s.id === id);
     if (idx === -1) return;
@@ -1048,7 +1130,7 @@ export class SvgView extends TextFileView {
   /** Rename a version and its export files (links to them follow). Throws on a name versionNameError refuses. */
   async renameSnapshot(id: string, name: string): Promise<void> {
     const target = this.snapshots.find((s) => s.id === id);
-    if (!target || target.name === name) return;
+    if (!target || target.name === name || this.refuseUnloaded()) return;
     const error = versionNameError(name, this.snapshots, id);
     if (error) throw new Error(error);
     this.snapshots = this.snapshots.map((s) => (s.id === id ? { ...s, name } : s));
@@ -1061,7 +1143,7 @@ export class SvgView extends TextFileView {
    *  plain `drawing.png`. */
   async deleteSnapshot(id: string): Promise<void> {
     const target = this.snapshots.find((s) => s.id === id);
-    if (!target) return;
+    if (!target || this.refuseUnloaded()) return;
     this.snapshots = this.snapshots.filter((s) => s.id !== id);
     this.setDirty(true);
     await this.save();
@@ -1077,18 +1159,30 @@ export class SvgView extends TextFileView {
   async restoreSnapshot(id: string): Promise<void> {
     const target = this.snapshots.find((s) => s.id === id);
     if (!target || !this.svgEditor) return;
+    // Writing back would append a second block behind the cut-off one and leave the file unreadable.
+    if (isTruncatedDrawing(this.currentData)) {
+      new Notice("The drawing block in this file is cut off. Repair it with \"Edit as Markdown\" first.");
+      return;
+    }
     await this.save();
-    this.activate(id);
+    const gen = this.loadGen;
     const { svg: raw, bg } = this.stripBookkeeping(target.svg);
     const embedded = await refreshLockedEmbeds(this.app, raw, this.file?.path ?? "");
+    if (this.loadGen !== gen) return;
     const svg = namespaceSvgIds(embedded, this.file?.path ?? "");
     this.isLoading = true;
     try {
-      await this.svgEditor.loadFromString(svg);
-      this.applyCanvasBg(bg ?? "#ffffff");
+      await this.svgEditor.loadFromString(svg, { noAlert: true });
+    } catch (e) {
+      this.log("load-fail", { error: String(e), version: target.name });
+      new Notice(`Version "${target.name}" could not be opened.`);
+      return;
     } finally {
       this.isLoading = false;
     }
+    this.applyCanvasBg(bg ?? "#ffffff");
+    this.markLoaded();
+    this.activate(id);
     this.setDirty(true);
   }
 }

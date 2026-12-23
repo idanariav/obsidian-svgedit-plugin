@@ -97,6 +97,9 @@ export const MAX_DRAWING_SNAPSHOTS = 5;
 // Automatic versions (saved by scripts with `auto: true`, see api.ts) have their
 // own pool so they never take a manual slot; a full pool drops its oldest.
 export const MAX_AUTO_DRAWING_SNAPSHOTS = 5;
+// Copies of a drawing as it was before a load dropped content (keepOriginal, data/versions.ts). Outside both pools
+// above; bounded because an embed that carries such content is re-baked, and dropped again, on every open.
+export const MAX_KEPT_ORIGINALS = 3;
 
 export const EMPTY_SVG =
   `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">` +

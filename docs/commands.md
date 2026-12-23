@@ -132,6 +132,11 @@ live canvas between them, and export any one of them — handy when you're debat
 to style or organize a drawing and want to compare a few candidates before settling on
 a "final" version. Also reachable via the history-icon button in the drawing's topbar.
 
+- **Original** versions are saved for you. When a drawing holds content the editor
+  cannot keep (a script, an unsupported element or attribute, an outside link), opening
+  it removes that content and the drawing as it was is kept as a version named
+  "Original". These don't count toward the 5 and never expire; a drawing holds at most 3.
+  Restoring one removes the same content again, so use **Edit as Markdown** to get at it.
 - **Manage drawing versions…** opens a list of the drawing's saved versions. Each one
   has **Restore** (loads it into the canvas, replacing the current content — your
   in-progress edits are saved first so nothing is lost), **Rename**, **Replace with

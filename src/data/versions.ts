@@ -4,7 +4,7 @@
  * expiry of automatic versions, the active version and the filename suffix its exports carry. Pure functions over the
  * snapshot list; the file format lives in SvgData.ts (extractSnapshots/replaceSnapshots).
  */
-import { MAX_DRAWING_SNAPSHOTS, MAX_AUTO_DRAWING_SNAPSHOTS } from "../constants";
+import { MAX_DRAWING_SNAPSHOTS, MAX_AUTO_DRAWING_SNAPSHOTS, MAX_KEPT_ORIGINALS } from "../constants";
 import { genSnapshotId, type DrawingSnapshot } from "./SvgData";
 import { fileNameSuffix } from "./uniqueName";
 
@@ -16,7 +16,21 @@ export function isAutoSnapshot(s: DrawingSnapshot): boolean {
 
 /** Versions the user saved by hand (the ones MAX_DRAWING_SNAPSHOTS limits). */
 export function manualSnapshots(snapshots: DrawingSnapshot[]): DrawingSnapshot[] {
-  return snapshots.filter((s) => !isAutoSnapshot(s));
+  return snapshots.filter((s) => !isAutoSnapshot(s) && !s.original);
+}
+
+/**
+ * Keep `svg`, a drawing as its file held it before a load dropped content, as an "Original" version. The same content is
+ * kept once; past MAX_KEPT_ORIGINALS the newest copy makes way, so the earliest ones stay.
+ */
+export function keepOriginal(snapshots: DrawingSnapshot[], svg: string): DrawingSnapshot[] {
+  const originals = snapshots.filter((s) => s.original);
+  if (originals.some((s) => s.svg === svg)) return snapshots;
+  const dropped = originals.length >= MAX_KEPT_ORIGINALS ? originals[originals.length - 1] : undefined;
+  const others = snapshots.filter((s) => s !== dropped);
+  let name = "Original";
+  for (let n = 2; versionNameError(name, others); n++) name = `Original ${n}`;
+  return [...others, { id: genSnapshotId(), name, createdAt: new Date().toISOString(), svg, original: true }];
 }
 
 /**
@@ -64,7 +78,7 @@ export function addSnapshot(
     ...(existing?.active ? { active: true } : {}),
   };
   const others = snapshots.filter((s) => s !== existing);
-  const pool = others.filter((s) => isAutoSnapshot(s) === auto);
+  const pool = others.filter((s) => isAutoSnapshot(s) === auto && !s.original);
   const max = auto ? MAX_AUTO_DRAWING_SNAPSHOTS : MAX_DRAWING_SNAPSHOTS;
   let kept = others;
   if (pool.length >= max) {

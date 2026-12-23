@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
-  activeSnapshot, addSnapshot, chooseVersionName, isExpiredSnapshot, manualSnapshots, nextVersionName,
+  activeSnapshot, addSnapshot, chooseVersionName, isExpiredSnapshot, keepOriginal, manualSnapshots, nextVersionName,
   pruneExpiredSnapshots, setActiveSnapshot, versionFileSuffix, versionNameError,
 } from "../../src/data/versions";
+import { MAX_DRAWING_SNAPSHOTS, MAX_KEPT_ORIGINALS } from "../../src/constants";
 import type { DrawingSnapshot } from "../../src/data/SvgData";
 
 const DAY = 86400000;
@@ -128,5 +129,29 @@ describe("active version", () => {
     expect(pruneExpiredSnapshots([old], 30)).toEqual([old]);
     const autos = [old, ...[1, 2, 3, 4].map((d) => snap(`a${d}`, d, true))];
     expect(addSnapshot(autos, "new", "<svg/>", { auto: true }).map((s) => s.name)).toEqual(["old", "a1", "a2", "a3", "new"]);
+  });
+});
+
+describe("keepOriginal", () => {
+  const manual = (n: number): DrawingSnapshot[] =>
+    Array.from({ length: n }, (_, i) => ({ id: `m${i}`, name: `Version ${i + 1}`, createdAt: "2026-01-01T00:00:00Z", svg: `<svg id="m${i}"/>` }));
+
+  it("keeps a copy even when every manual slot is full, and takes no slot", () => {
+    const list = keepOriginal(manual(MAX_DRAWING_SNAPSHOTS), "<svg/>");
+    expect(list).toHaveLength(MAX_DRAWING_SNAPSHOTS + 1);
+    expect(manualSnapshots(list)).toHaveLength(MAX_DRAWING_SNAPSHOTS);
+    expect(() => addSnapshot(keepOriginal(manual(MAX_DRAWING_SNAPSHOTS - 1), "<svg/>"), "Last", "<svg/>")).not.toThrow();
+  });
+
+  it("never expires", () => {
+    const list = keepOriginal([], "<svg/>");
+    expect(pruneExpiredSnapshots(list, 1, Date.now() + 365 * 86400000)).toEqual(list);
+  });
+
+  it("is bounded: past the limit the newest copy is replaced, the earlier ones stay", () => {
+    let list: DrawingSnapshot[] = [];
+    for (let i = 0; i <= MAX_KEPT_ORIGINALS; i++) list = keepOriginal(list, `<svg id="o${i}"/>`);
+    expect(list.map((s) => s.svg)).toEqual(['<svg id="o0"/>', '<svg id="o1"/>', `<svg id="o${MAX_KEPT_ORIGINALS}"/>`]);
+    expect(new Set(list.map((s) => s.name)).size).toBe(MAX_KEPT_ORIGINALS);
   });
 });

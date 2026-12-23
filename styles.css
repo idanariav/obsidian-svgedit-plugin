@@ -5,6 +5,7 @@
   flex-direction: column;
   height: 100%;
   overflow: hidden;
+  position: relative;
 }
 
 /* Save action shows a dot while there are unsaved edits. */
@@ -24,6 +25,20 @@
 }
 
 /* ── svgedit editor container ───────────────────────────────────────────── */
+
+/* Over the editor when the file's drawing could not be loaded (SvgView.failLoad). */
+.svg-plugin-load-failed {
+  position: absolute;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
 
 .svg-plugin-editor-container {
   flex: 1;

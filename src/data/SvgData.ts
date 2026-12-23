@@ -79,6 +79,22 @@ export function extractSvg(content: string): string | null {
   return m ? m[1] : null;
 }
 
+const OPEN_BLOCK_REGEX = /^## Drawing\n```(?:compressed-)?svg$/m;
+
+/** A drawing block that is there but gives no SVG (cut off, or a payload that does not decompress). Not the same as no
+ *  block at all, which is a new drawing: this one must not be written over with an empty canvas. */
+export function isUnreadableDrawing(content: string): boolean {
+  return OPEN_BLOCK_REGEX.test(normalizeEol(content)) && extractSvg(content) === null;
+}
+
+/** A drawing block with no end. replaceSvg cannot replace it, only append a second one behind it. */
+export function isTruncatedDrawing(content: string): boolean {
+  const normalized = normalizeEol(content);
+  return OPEN_BLOCK_REGEX.test(normalized)
+    && !RAW_BLOCK_REGEX.test(normalized)
+    && !COMPRESSED_BLOCK_REGEX.test(normalized);
+}
+
 // Graphics elements that count as actual drawn content. Structural nodes
 // (<g> layers, <title>, <defs>, <metadata>) are ignored so both the saved
 // EMPTY_SVG and svgedit's empty-layer serialization read as "empty".
@@ -436,6 +452,8 @@ export interface DrawingSnapshot {
   svg: string;
   /** Saved automatically (by a script): its own pool, expires (see versions.ts). */
   auto?: boolean;
+  /** The drawing as its file held it before a load dropped content: takes no manual slot and never expires. */
+  original?: boolean;
   /**
    * The version the live canvas was last restored from or saved as (at most one per drawing). Exports carry its name as
    * a suffix (`drawing-<name>.png`), so switching versions never overwrites another version's image. None active: the

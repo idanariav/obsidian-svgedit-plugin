@@ -25,6 +25,7 @@ const hoisted = vi.hoisted(() => {
     configObj = { pref: () => undefined };
     svgCanvas = {
       getSvgString: () => this.currentSvg,
+      getLoadReport: () => [],
       svgCanvasToString: () => this.currentSvg,
       getSvgOption: () => ({}) as { apply?: boolean },
       setSvgOption: () => {},

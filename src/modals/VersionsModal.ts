@@ -21,6 +21,7 @@ function formatRelativeTime(iso: string): string {
 /** "Saved 2d ago", plus the automatic tag and when it expires; "Active · " first for the version exports are named after. */
 export function versionDescription(snapshot: DrawingSnapshot, keepDays: number): string {
   const saved = `${snapshot.active ? "Active · " : ""}Saved ${formatRelativeTime(snapshot.createdAt)}`;
+  if (snapshot.original) return `${saved} · kept from before content was removed`;
   if (!isAutoSnapshot(snapshot)) return saved;
   // The active version never expires (isExpiredSnapshot).
   if (!(keepDays > 0) || snapshot.active) return `${saved} · automatic`;
