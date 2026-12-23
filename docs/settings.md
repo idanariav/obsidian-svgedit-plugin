@@ -60,6 +60,14 @@ sessions.
 The first setting applies when Obsidian runs on a computer, the second on a phone or
 tablet. Each takes effect on the next drawing opened.
 
+### Smart snapping
+
+- **Values:** On / Off (default **On**)
+- Whether alignment and spacing guides are on when a drawing opens. The editor's
+  **Smart snapping** toggle (View menu) still changes it for the open drawing; the
+  next drawing opened starts from this setting again. The snapping options
+  themselves live in the editor's **Grid & snapping** popover.
+
 ---
 
 ## Auto-export

@@ -40,7 +40,7 @@ const { SvgView } = await import("../../src/view/SvgView");
 
 let lastView: any;
 
-const uiModeFor = async (uiModeDesktop: string, uiModeMobile: string): Promise<unknown> => {
+const uiModeFor = async (uiModeDesktop: string, uiModeMobile: string, extra = {}): Promise<unknown> => {
   hoisted.configs.length = 0;
   const plugin = {
     manifest: { version: "1.0.0" },
@@ -48,6 +48,7 @@ const uiModeFor = async (uiModeDesktop: string, uiModeMobile: string): Promise<u
       editorTheme: "light", uiModeDesktop, uiModeMobile, autosaveSeconds: 0,
       compressDrawingData: false, paletteOverrides: {}, userShapes: {}, hotkeyOverrides: {}, favorites: [],
       classLibrary: [], defaultClasses: {}, brushSlots: {}, canvasPresets: [], canvasLayouts: [], fontsFolder: "",
+      ...extra,
     },
     saveSettings: vi.fn(async () => {}),
     reloadUserDataInAllViews: vi.fn(),
@@ -76,6 +77,11 @@ describe("SvgView UI mode", () => {
   it("uses the mobile setting on a phone or tablet, including the mobile shell", async () => {
     Platform.isMobile = true;
     expect(await uiModeFor("desktop", "mobile")).toBe("mobile");
+  });
+
+  it.each([[true, "on"], [false, "off"]])("starts smart snapping from the setting (%s)", async (smartSnapping, pref) => {
+    await uiModeFor("desktop", "tablet", { smartSnapping });
+    expect(hoisted.configs.find((c) => "uiMode" in c)?.smart_snapping).toBe(pref);
   });
 
   it("keeps Obsidian's drawer swipe out of the editor (sliders, strokes)", async () => {

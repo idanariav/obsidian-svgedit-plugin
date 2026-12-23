@@ -147,6 +147,9 @@ export interface SvgPluginSettings {
   uiModeDesktop: UiMode;
   /** svgedit UI mode used when Obsidian runs on a mobile device. */
   uiModeMobile: UiMode;
+  /** Whether smart snapping is on when a drawing opens. The editor's toolbar
+   *  toggle still changes it for the open drawing. */
+  smartSnapping: boolean;
   /** When true, the drawing SVG is stored LZString-compressed in the note to
    *  keep files slim. When false it is stored as readable SVG (better git diffs
    *  and plain-text search). Existing files migrate to the chosen format on the
@@ -248,6 +251,7 @@ export const DEFAULT_SETTINGS: SvgPluginSettings = {
   editorTheme: "auto",
   uiModeDesktop: "desktop",
   uiModeMobile: "tablet",
+  smartSnapping: true,
   compressDrawingData: true,
   autosaveSeconds: 15,
   paletteOverrides: {},

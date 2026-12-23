@@ -110,6 +110,21 @@ export class SvgSettingsTab extends PluginSettingTab {
           }),
       );
 
+    new Setting(containerEl)
+      .setName("Smart snapping")
+      .setDesc(
+        "Start with smart snapping (alignment and spacing guides) on. It can still be "
+        + "toggled from the editor's View menu. Takes effect on the next drawing opened.",
+      )
+      .addToggle((t) =>
+        t
+          .setValue(this.plugin.settings.smartSnapping)
+          .onChange(async (v) => {
+            this.plugin.settings.smartSnapping = v;
+            await this.plugin.saveSettings();
+          }),
+      );
+
     // ── Storage ──────────────────────────────────────────────────────────────
     new Setting(containerEl).setHeading().setName("Storage");
 

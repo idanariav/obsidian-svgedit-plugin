@@ -220,6 +220,8 @@ export class SvgView extends TextFileView {
       // Desktop layout, touch-first tablet shell or view-first mobile shell,
       // chosen per platform (PC vs. mobile) in the plugin settings.
       uiMode: this.resolveUiMode(),
+      // The plugin settings own how smart snapping starts (over svgedit's stored toggle).
+      smart_snapping: this.plugin.settings.smartSnapping ? "on" : "off",
       // The plugin settings own the UI mode, so hide the menu's own toggle.
       hideTabletToggle: true,
       // Route the editor's custom palette + saved shape library through the
