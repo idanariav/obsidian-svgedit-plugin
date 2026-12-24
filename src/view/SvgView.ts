@@ -12,7 +12,7 @@ import type { EditorHostApi } from "../../svgedit-dist/hostApi";
 import { createSvgeditLogSink } from "../debug/svgeditLogSink";
 import type SvgPlugin from "../main";
 import { extractSvg, replaceSvg, reconcileLinkedFiles, getCanvasBg, setCanvasBg, getDrawingVersion, setDrawingVersion, encodeGradientBg, decodeGradientBg, parseGradientElement, isEmptyDrawing, isUnreadableDrawing, isTruncatedDrawing, namespaceSvgIds, extractSnapshots, replaceSnapshots, genSnapshotId, type DrawingSnapshot } from "../data/SvgData";
-import { manualSnapshots, pruneExpiredSnapshots, keepOriginal, activeSnapshot, setActiveSnapshot, versionNameError } from "../data/versions";
+import { manualSnapshots, pruneExpiredSnapshots, addSnapshot, keepOriginal, activeSnapshot, setActiveSnapshot, versionNameError } from "../data/versions";
 import { renameVersionExports, removeVersionExports } from "../fileSync";
 import { runMigrations } from "../data/migrations";
 import { refreshLockedEmbeds } from "../data/lockedEmbeds";
@@ -104,6 +104,11 @@ export class SvgView extends TextFileView {
    *  settle event (switch-away / close) re-export even if a cheap markdown-only
    *  autosave already cleared `dirty`. */
   private companionStale = true;
+  /** Unsaved edits the canvas held when the file changed under it, until a load succeeds and they are kept as a version. */
+  private unsavedSvg: string | null = null;
+  /** The canvas was reloaded from the file and not edited since: a save writes the file's drawing back as it is, not the
+   *  editor's serialization of it, which another tab of the drawing would take for a change. */
+  private showsFileDrawing = false;
   /** Incremented on every load; lets setViewData detect and discard stale clear() loads. */
   private loadGen = 0;
   /** True once the real drawing for the current file has actually been loaded
@@ -136,6 +141,9 @@ export class SvgView extends TextFileView {
   getIcon(): string { return "pencil"; }
 
   async onload(): Promise<void> {
+    // TextFileView subscribes to the file's changes here. Without it a second tab of a drawing never hears what the
+    // first one saved, and its next save writes the old drawing back over the file.
+    super.onload();
     this.contentEl.empty();
     this.contentEl.addClass("svg-plugin-view");
 
@@ -466,6 +474,7 @@ export class SvgView extends TextFileView {
    *  flight is recorded in `dirtyDuringSave` instead of mutating `dirty`, so the
    *  running save won't clear it away — runSave's `finally` re-arms the timer. */
   private setDirty(value: boolean): void {
+    if (value) this.showsFileDrawing = false;
     if (value && this.svgSaving) { this.dirtyDuringSave = true; return; }
     this.svgDirty = value;
     if (value) this.companionStale = true;
@@ -635,8 +644,23 @@ export class SvgView extends TextFileView {
 
   // ── TextFileView interface ─────────────────────────────────────────────────
 
-  async setViewData(data: string, _clear: boolean): Promise<void> {
+  /** `clear` is false when the file changed under this view: another tab of the drawing, an API edit, a sync. */
+  async setViewData(data: string, clear: boolean): Promise<void> {
     this.log("view-load", { bytes: data.length });
+    const external = !clear && this.hasLoadedContent;
+    if (external) {
+      // Only the note around the drawing or its versions changed: take them, the canvas and its undo history stay.
+      if (extractSvg(data) === extractSvg(this.currentData)) {
+        this.currentData = data;
+        this.snapshots = pruneExpiredSnapshots(extractSnapshots(data), this.plugin.settings.autoVersionKeepDays);
+        return;
+      }
+      if (this.svgDirty) this.unsavedSvg ??= this.currentSvg();
+      // The canvas holds the old drawing until the new one is on it: nothing may be written from it meanwhile.
+      this.hasLoadedContent = false;
+      this.clearAutosaveTimer();
+      this.setDirty(false);
+    }
     this.currentData = data;
     // Expired automatic versions go now; the next save writes the list without them.
     this.snapshots = pruneExpiredSnapshots(extractSnapshots(data), this.plugin.settings.autoVersionKeepDays);
@@ -689,8 +713,10 @@ export class SvgView extends TextFileView {
     if (this.svgEditor && this.editorReady) {
       const loaded = await this.loadDrawing(svg, bg, stored, gen);
       if (loaded === false) this.failLoad();
+      if (loaded) this.showsFileDrawing = external;
       // A restored backup must be written back to the (empty) file.
       if (loaded && restored) this.setDirty(true);
+      if (loaded && this.unsavedSvg) await this.keepUnsavedEdits(this.unsavedSvg);
     } else {
       this.pendingSvg = svg;
       this.pendingBg = bg;
@@ -699,21 +725,34 @@ export class SvgView extends TextFileView {
     }
   }
 
+  /** Keep the edits the file's new drawing just replaced on the canvas as a version, and write it at once. */
+  private async keepUnsavedEdits(svg: string): Promise<void> {
+    this.unsavedSvg = null;
+    const name = `Unsaved edits ${new Date().toISOString().slice(0, 19).replace("T", " ").replace(/:/g, ".")}`;
+    this.snapshots = addSnapshot(this.snapshots, name, svg, { auto: true });
+    this.log("external-change-kept-edits", { version: name });
+    new Notice(`This drawing was changed elsewhere. Your unsaved edits are saved as version "${name}".`, 15000);
+    this.setDirty(true);
+    await this.save();
+  }
+
   getViewData(): string {
     // Until the real drawing has loaded, the canvas holds clear()'s EMPTY_SVG.
     // Return the last-known file content instead, so any save during the load
     // window is a no-op rather than overwriting the file with blank.
     if (!this.svgEditor || !this.hasLoadedContent) return this.currentData;
-    const svg = this.stampCanvasBg(this.svgEditor.svgCanvas.getSvgString());
-    return this.buildSavedContent(svg);
+    const svg = (this.showsFileDrawing ? extractSvg(this.currentData) : null)
+      ?? this.stampCanvasBg(this.svgEditor.svgCanvas.getSvgString());
+    // What the file holds once this is written: a later change to it is compared with this (setViewData).
+    this.currentData = this.buildSavedContent(svg);
+    return this.currentData;
   }
 
   /** Compose the full markdown to persist for the drawing block plus its
    *  auto-managed sibling sections: replaceSvg rebuilds the whole wrapper
    *  region and drops both "## Linked Files" and "## Versions" along the way,
-   *  so both must be restored afterward. Shared by getViewData() and the
-   *  onunload() snapshot so neither path can (re)diverge and silently lose
-   *  saved drawing versions on an ordinary save. */
+   *  so both must be restored afterward. getViewData() is the only caller, so
+   *  no write of the drawing can lose its saved versions. */
   private buildSavedContent(svg: string): string {
     const compress = this.plugin.settings.compressDrawingData;
     const withLinkedFiles = reconcileLinkedFiles(replaceSvg(this.currentData, svg, compress), svg);
@@ -791,6 +830,8 @@ export class SvgView extends TextFileView {
     // exported on the last save), so nothing is stale until an edit lands.
     this.companionStale = false;
     this.loadFailed = false;
+    this.unsavedSvg = null;
+    this.showsFileDrawing = false;
     this.contentEl.querySelector(".svg-plugin-load-failed")?.remove();
     // Do NOT call loadFromString here.  Obsidian guarantees that setViewData()
     // is always called immediately after clear(), so we let setViewData own all
@@ -970,8 +1011,7 @@ export class SvgView extends TextFileView {
     // calls save() after teardown (e.g. when the user closes the tab quickly).
     // Skip when the real drawing never loaded — the canvas is the empty seed.
     if (!this.fileDeleted && this.svgEditor && this.file && this.hasLoadedContent) {
-      const svg = this.stampCanvasBg(this.svgEditor.svgCanvas.getSvgString());
-      this.currentData = this.buildSavedContent(svg);
+      this.getViewData(); // keeps what it composes in currentData
       try { await this.runSave({ export: true }); } catch { /* best-effort */ }
     }
     // Remove the editor's document-level listeners so a closed drawing can't
@@ -1001,6 +1041,10 @@ export class SvgView extends TextFileView {
     this.log("view-unload");
     await this.teardownEditor();
   }
+
+  /** fileSync.ts closes the tabs of a deleted drawing (closeLeavesForDeletedFile), so FileView's own handler, which
+   *  super.onload() subscribes, must not run on the closed tab as well. */
+  async onDelete(): Promise<void> {}
 
   // ── Public helpers ─────────────────────────────────────────────────────────
 

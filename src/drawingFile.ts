@@ -5,9 +5,8 @@ import type { SvgView } from "./view/SvgView";
 /**
  * Edit a drawing file safely whether or not it's open. Flushes an open editor
  * first, so its unsaved edits aren't lost; it is reloaded with the new content
- * afterwards, since an open view doesn't pick up an external modify and would
- * write its stale canvas back on close. `edit` returning null means "no change"
- * and skips the write.
+ * before this resolves (Obsidian's own reload of an open view is not awaited).
+ * `edit` returning null means "no change" and skips the write.
  *
  * `SvgView` is imported as a type only (every VIEW_TYPE_SVG leaf holds one), so
  * callers like fileSync.ts don't pull the editor view in at runtime.

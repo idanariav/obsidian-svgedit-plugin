@@ -137,6 +137,8 @@ export class TextFileView {
   file: TFile | null = null;
   data = "";
   scope: unknown;
+  /** What the file held when this view last read or wrote it. */
+  lastSavedData: string | null = null;
 
   constructor(leaf: any) {
     this.leaf = leaf;
@@ -159,8 +161,27 @@ export class TextFileView {
     el.addEventListener(type, callback);
   }
 
+  // The file sync of Obsidian's own TextFileView (1.16): onload() subscribes to `modify`, so a view that overrides
+  // onload() without calling super never hears that its file changed.
+  onload(): void {
+    this.app.vault?.on?.("modify", (file: TFile) => this.onModify(file));
+  }
+
+  async onModify(file: TFile): Promise<void> {
+    if (file !== this.file) return;
+    const read: string = await this.app.vault.read(file);
+    if (read === this.lastSavedData) return;
+    this.lastSavedData = read;
+    if (read === this.data) return;
+    this.data = read;
+    await (this as unknown as { setViewData(d: string, clear: boolean): Promise<void> }).setViewData(read, false);
+  }
+
   async save(_clear?: boolean): Promise<void> {
     this.data = (this as unknown as { getViewData(): string }).getViewData();
+    if (!this.file || !this.app.vault?.modify || this.data === this.lastSavedData) return;
+    this.lastSavedData = this.data;
+    await this.app.vault.modify(this.file, this.data);
   }
 
   async onUnloadFile(_file: TFile): Promise<void> {}
