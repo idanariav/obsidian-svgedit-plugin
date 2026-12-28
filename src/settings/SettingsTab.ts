@@ -577,6 +577,7 @@ export class SvgSettingsTab extends PluginSettingTab {
 
     containerEl.createEl("p", {
       text: "Map drawings in a source folder to a different export folder for their companion .svg and .png files. "
+        + "Turn on \"Mirror subfolders\" to map a parent folder once and keep its folder structure. "
         + "Longest-prefix match wins. If no mapping matches, companions are exported next to the drawing.",
       cls: "setting-item-description",
     });
@@ -718,6 +719,18 @@ export class SvgSettingsTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           });
       });
+
+    new Setting(wrapper)
+      .setName("Mirror subfolders")
+      .setDesc("Keep sub-folder names: with Content → Visuals, a drawing in Content/Notes exports to Visuals/Notes.")
+      .addToggle((t) =>
+        t
+          .setValue(mapping.mirrorSubfolders ?? false)
+          .onChange(async (v) => {
+            this.plugin.settings.exportFolderMappings[index].mirrorSubfolders = v;
+            await this.plugin.saveSettings();
+          }),
+      );
   }
 
   private renderFolderBlock(containerEl: HTMLElement, index: number): void {

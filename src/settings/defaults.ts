@@ -5,6 +5,8 @@ export type UiMode = "desktop" | "tablet" | "mobile";
 export interface ExportFolderMapping {
   sourceFolder: string; // e.g., "Content/Concepts"
   exportFolder: string; // e.g., "Assets/Concepts"
+  /** Recreate the drawing's sub-folder path under exportFolder (Source/a/b → Export/a/b). */
+  mirrorSubfolders?: boolean;
 }
 
 /** Per-folder override — undefined means "inherit from global" */

@@ -27,6 +27,7 @@ function makeFakePlugin(keepInSync: boolean, leaves: unknown[]) {
         getFileCache: vi.fn(() => undefined),
       },
       vault: {
+        adapter: { exists: vi.fn(async () => true) },
         on: vi.fn((event: string, cb: (...args: unknown[]) => unknown) => {
           vaultHandlers[event] = cb;
           return {};
@@ -140,6 +141,7 @@ function makeRenamePlugin(files: Record<string, string>) {
         fileToLinktext: vi.fn((f: TFile) => f.basename),
       },
       vault: {
+        adapter: { exists: vi.fn(async () => true) },
         on: vi.fn((event: string, cb: (...args: unknown[]) => unknown) => {
           vaultHandlers[event] = cb;
           return {};
@@ -231,6 +233,7 @@ describe("fileSync: rename carries per-frame exports along", () => {
           fileToLinktext: vi.fn((f: TFile) => f.basename),
         },
         vault: {
+          adapter: { exists: vi.fn(async () => true) },
           on: vi.fn((event: string, cb: (...args: unknown[]) => unknown) => {
             vaultHandlers[event] = cb;
             return {};
@@ -287,6 +290,7 @@ describe("fileSync: a version's exports follow the version", () => {
           fileToLinktext: vi.fn((f: TFile) => f.basename),
         },
         vault: {
+          adapter: { exists: vi.fn(async () => true) },
           on: vi.fn((event: string, cb: (...args: unknown[]) => unknown) => {
             vaultHandlers[event] = cb;
             return {};

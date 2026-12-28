@@ -187,6 +187,19 @@ Click **+ Add mapping** and set:
 - **Source folder** — drawings in this folder (and its sub-folders) use the custom
   path.
 - **Export folder** — where their companion files are written instead.
+- **Mirror subfolders** (default **Off**) — keep the folders below the source
+  folder. When off, every matching drawing exports directly into the export folder.
+
+With mirroring on, one mapping covers a whole parent folder, including folders you
+add later. For example, `content` → `visuals`:
+
+| Drawing | Companion |
+|---|---|
+| `content/notes/a.md` | `visuals/notes/a.svg` |
+| `content/claims/b.md` | `visuals/claims/b.svg` |
+| `content/claims/2026/c.md` | `visuals/claims/2026/c.svg` |
+
+Missing export folders are created automatically.
 
 If a drawing matches more than one mapping, the **longest matching source path
 wins**. Drawings that match no mapping export next to themselves as usual.

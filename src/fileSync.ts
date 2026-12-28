@@ -1,7 +1,7 @@
 import { TAbstractFile, TFile, normalizePath } from "obsidian";
 import type SvgPlugin from "./main";
 import type { SvgView } from "./view/SvgView";
-import { getCompanionPath, exportManifestKey, exportManifestKeysOf, frameFileSuffix } from "./export/exporter";
+import { getCompanionPath, exportManifestKey, exportManifestKeysOf, frameFileSuffix, ensureParentFolder } from "./export/exporter";
 import { versionFileSuffix } from "./data/versions";
 import { extractSnapshots, extractSvg } from "./data/SvgData";
 import { listFrames } from "./export/frames";
@@ -259,6 +259,7 @@ async function handleRename(
       continue;
     }
     try {
+      await ensureParentFolder(plugin.app.vault, newCompanion);
       await plugin.app.fileManager.renameFile(companionFile, newCompanion);
     } catch {
       // Lost the race after the existence check above — remove the orphan.
@@ -334,6 +335,7 @@ async function moveExports(
     }
     if (existing instanceof TFile) {
       try {
+        await ensureParentFolder(vault, target);
         await fileManager.renameFile(existing, target);
       } catch (e) {
         console.error("[Sketch Editor] failed to rename export:", path, e);

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { exportDrawing } from "../../src/export/exporter";
+import { exportDrawing, getCompanionPath } from "../../src/export/exporter";
 
 vi.mock("../../src/export/raster", () => ({ svgToPngArrayBuffer: async () => new ArrayBuffer(1) }));
 vi.mock("../../src/data/lockedEmbeds", () => ({ bakeExternalEmbedsForExport: async (_a: unknown, s: string) => s }));
@@ -13,6 +13,7 @@ function setup() {
   const files = new Map<string, unknown>();
   const app = {
     vault: {
+      createFolder: async () => {},
       adapter: {
         write: async (p: string, d: string) => void files.set(p, d),
         writeBinary: async (p: string, d: ArrayBuffer) => void files.set(p, d),
@@ -124,5 +125,35 @@ describe("drawingPathForExport", () => {
     expect(drawingPathForExport(manifest, "d/board-A.png")).toBe("d/board.md");
     expect(drawingPathForExport(manifest, "d/board-F.png")).toBe("d/board.md");
     expect(drawingPathForExport(manifest, "d/other.png")).toBeNull();
+  });
+});
+
+describe("getCompanionPath — mirrored subfolders", () => {
+  const settings = {
+    exportFolderMappings: [
+      { sourceFolder: "content", exportFolder: "visuals", mirrorSubfolders: true },
+      { sourceFolder: "content/special", exportFolder: "elsewhere" },
+    ],
+  } as never;
+  const path = (source: string) => getCompanionPath(source, "svg", settings);
+
+  it("keeps the folders below the source folder", () => {
+    expect(path("content/notes/a.md")).toBe("visuals/notes/a.svg");
+    expect(path("content/claims/2026/b.md")).toBe("visuals/claims/2026/b.svg");
+    expect(path("content/c.md")).toBe("visuals/c.svg");
+  });
+
+  it("lets a longer mapping override the parent one", () => {
+    expect(path("content/special/deep/d.md")).toBe("elsewhere/d.svg");
+  });
+
+  it("creates the missing export folders before writing", async () => {
+    const { app, file, effective } = setup();
+    const createFolder = vi.fn(async () => {});
+    (app as { vault: { createFolder: unknown } }).vault.createFolder = createFolder;
+    const s = { ...(settings as object), frameExportManifest: {}, fontsFolder: "fonts" } as never;
+    (file as { path: string }).path = "content/notes/a.md";
+    await exportDrawing(app, file, svg(), s, effective(""), { svg: true, png: false });
+    expect(createFolder.mock.calls).toEqual([["visuals"], ["visuals/notes"]]);
   });
 });

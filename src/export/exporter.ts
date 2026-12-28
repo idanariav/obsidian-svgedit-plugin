@@ -1,4 +1,4 @@
-import { App, TFile, normalizePath } from "obsidian";
+import { App, TFile, Vault, normalizePath } from "obsidian";
 import { svgToPngArrayBuffer } from "./raster";
 import { prepareSvgForExport, listFrames, resolveExportJobs } from "./frames";
 import { decodeGradientBg, bakeGradientIntoSvg } from "../data/SvgData";
@@ -13,7 +13,8 @@ import type { SvgPluginSettings, EffectiveDrawingSettings } from "../settings/de
  *
  * If `settings.exportFolderMappings` contains an entry whose sourceFolder is a
  * prefix of `sourcePath`, the companion is written to `exportFolder` instead of
- * next to the source file.  Longest-prefix match wins.
+ * next to the source file.  Longest-prefix match wins.  With `mirrorSubfolders`,
+ * the drawing's folders below sourceFolder are kept below exportFolder.
  */
 export function getCompanionPath(
   sourcePath: string,
@@ -26,18 +27,37 @@ export function getCompanionPath(
 
   let bestLen = 0;
   let exportFolder = "";
+  let subfolders = "";
   for (const mapping of settings.exportFolderMappings) {
     const srcFolder = mapping.sourceFolder.replace(/\/?$/, "/");
     if (sourcePath.startsWith(srcFolder) && srcFolder.length > bestLen) {
       bestLen = srcFolder.length;
       exportFolder = mapping.exportFolder;
+      subfolders = mapping.mirrorSubfolders
+        ? sourcePath.slice(srcFolder.length, sourcePath.lastIndexOf("/") + 1)
+        : "";
     }
   }
 
   if (exportFolder) {
-    return normalizePath(exportFolder.replace(/\/?$/, "/") + basename);
+    return normalizePath(exportFolder.replace(/\/?$/, "/") + subfolders + basename);
   }
   return normalizePath(sourcePath.replace(/[^/]+$/, basename));
+}
+
+/** Create the folders above `path` that don't exist yet: neither writing nor renaming a file creates them. */
+export async function ensureParentFolder(vault: Vault, path: string): Promise<void> {
+  const parts = path.split("/").slice(0, -1);
+  for (let i = 1; i <= parts.length; i++) {
+    const folder = parts.slice(0, i).join("/");
+    if (await vault.adapter.exists(folder)) continue;
+    try {
+      await vault.createFolder(folder);
+    } catch (e) {
+      // Another export of the same drawing may have created it meanwhile.
+      if (!(await vault.adapter.exists(folder))) throw e;
+    }
+  }
 }
 
 /**
@@ -70,6 +90,7 @@ export async function exportSvg(
 ): Promise<void> {
   const path = getCompanionPath(sourceFile.path, "svg", settings, pathSuffix);
   const baked = await bakeForExport(app, svgString, sourceFile.path, settings);
+  await ensureParentFolder(app.vault, path);
   await app.vault.adapter.write(path, prepareSvgForExport(baked, frameName));
 }
 
@@ -99,6 +120,7 @@ export async function exportPng(
     solidBg = "#ffffff";
   }
   const buf = await svgToPngArrayBuffer(svg, scale, transparent, solidBg);
+  await ensureParentFolder(app.vault, path);
   await app.vault.adapter.writeBinary(path, buf);
 }
 
