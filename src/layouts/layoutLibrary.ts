@@ -4,6 +4,8 @@ import {
   extractSvg,
   getCanvasBg,
   setCanvasBg,
+  encodeGradientBg,
+  decodeGradientBg,
   getDrawingVersion,
   setDrawingVersion,
   createDrawingTemplate,
@@ -27,6 +29,8 @@ export interface LayoutEntry {
   w: number;
   h: number;
   bg: string;
+  /** The gradient element's XML, when `bg` is `gradient`. */
+  bgGradient?: string;
   svg: string;
   group: string;
   readOnly: true;
@@ -42,6 +46,7 @@ export interface CapturedLayout {
   w: number;
   h: number;
   bg: string;
+  bgGradient?: string;
   svg: string;
 }
 
@@ -65,8 +70,7 @@ export function safeFileName(name: string): string {
 
 /**
  * Build a picker entry from a drawing's stored SVG: the root's width/height,
- * its stamped canvas background (a plain colour only; a gradient falls back to
- * white) and the SVG as the editor would load it (bookkeeping stripped,
+ * its stamped canvas background (a plain colour or a gradient) and the SVG as the editor would load it (bookkeeping stripped,
  * migrations applied). Null when the SVG has no usable size.
  */
 export function layoutFromStoredSvg(
@@ -79,6 +83,7 @@ export function layoutFromStoredSvg(
   const h = parseFloat(/\sheight="([\d.]+)/.exec(root)?.[1] ?? "");
   if (!(w > 0) || !(h > 0)) return null;
   const bgToken = getCanvasBg(stored);
+  const bgGradient = bgToken ? decodeGradientBg(bgToken) : null;
   const svg = runMigrations(setDrawingVersion(setCanvasBg(stored, null), null), getDrawingVersion(stored));
   const name = path.split("/").pop()!.replace(/\.md$/, "");
   return {
@@ -86,7 +91,7 @@ export function layoutFromStoredSvg(
     name,
     w: Math.round(w),
     h: Math.round(h),
-    bg: bgToken && HEX_COLOR.test(bgToken) ? bgToken : "#FFFFFF",
+    ...(bgGradient ? { bg: "gradient", bgGradient } : { bg: bgToken && HEX_COLOR.test(bgToken) ? bgToken : "#FFFFFF" }),
     svg,
     group,
     readOnly: true,
@@ -196,7 +201,8 @@ export class LayoutLibrary {
     if (!folder) throw new Error("No layout folder is set (Sketch Editor settings → Layout folders)");
     const name = safeFileName(layout.name) || "Layout";
     const path = uniqueVaultPath((p) => !!app.vault.getAbstractFileByPath(p) || this.entries.has(p), folder, name, "", "md");
-    const bg = HEX_COLOR.test(layout.bg) && !WHITE.test(layout.bg) ? layout.bg : null;
+    const color = HEX_COLOR.test(layout.bg) && !WHITE.test(layout.bg) ? layout.bg : null;
+    const bg = layout.bg === "gradient" && layout.bgGradient ? encodeGradientBg(layout.bgGradient) : color;
     const stored = setDrawingVersion(setCanvasBg(layout.svg, bg), this.plugin.manifest.version);
     const entry = layoutFromStoredSvg(path, stored, folder.split("/").pop()!);
     if (entry) this.entries.set(path, entry);

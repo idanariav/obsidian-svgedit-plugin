@@ -47,6 +47,12 @@ describe("layout library helpers", () => {
     expect(layoutFromStoredSvg("x.md", svg(""), "L")).toBeNull();
   });
 
+  it("keeps a gradient background", () => {
+    const gradient = '<linearGradient id="g"><stop offset="0" stop-color="#ff0000"/></linearGradient>';
+    const stored = svg(`width="10" height="10" data-svgedit-canvas-bg="gradient:${btoa(gradient)}"`);
+    expect(layoutFromStoredSvg("L/G.md", stored, "L")).toMatchObject({ bg: "gradient", bgGradient: gradient });
+  });
+
   it("strips characters a file name can't hold", () => {
     expect(safeFileName(' a/b: "c" [d] ')).toBe("ab c d");
   });
